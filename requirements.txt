@@ -1,0 +1,11 @@
+# Библиотеки, необходимые для работы сервиса прогнозирования оттока.
+# Установка в пустое виртуальное окружение: pip install -r requirements.txt
+torch==2.15.0
+pandas==3.1.2
+numpy==2.5.5
+scikit-learn==1.9.1
+matplotlib==3.11.2
+gradio==6.33.0
+joblib==1.6.0
+pytest==9.2.0
+jupyter==1.1.1

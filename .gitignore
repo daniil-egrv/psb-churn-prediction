@@ -1,0 +1,22 @@
+# Служебные файлы Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Виртуальные окружения
+venv/
+.venv/
+env/
+
+# Контрольные точки Jupyter
+.ipynb_checkpoints/
+
+# Временные файлы Gradio и системы
+.gradio/
+flagged/
+.DS_Store
+.idea/
+.vscode/
+
+# Временные выгрузки приложения
+outputs/
