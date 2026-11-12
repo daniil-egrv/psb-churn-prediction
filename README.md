@@ -31,3 +31,17 @@ jupyter notebook research.ipynb # исследование данных и об�
 | `data/` | набор данных и индексы разбиения |
 | `tests/` | автотесты и тестовая документация |
 | `results/` | графики, метрики, скриншоты |
+
+## Данные
+
+Используется открытый учебный набор **Credit Card Customers (BankChurners)**:
+
+* первоисточник: Kaggle, https://www.kaggle.com/datasets/sakshigoyal7/credit-card-customers;
+* лицензия: **CC0: Public Domain**;
+* прямая ссылка для загрузки из кода:
+  https://huggingface.co/datasets/Daniel-1109/bank_churners/resolve/main/BankChurners.csv;
+* локальная копия: `data/BankChurners.csv` (10 127 строк, 23 столбца) — используется,
+  если ссылка недоступна.
+
+Набор не является данными ПАО «Банк ПСБ» и применяется как открытый аналог данных
+о держателях кредитных карт.

@@ -42,3 +42,30 @@ def load_from_url(url: str = DATA_URL, timeout: int = DOWNLOAD_TIMEOUT) -> pd.Da
         content = response.read()
     # Читаем байты как CSV-таблицу
     return pd.read_csv(io.BytesIO(content))
+
+# Путь к локальной копии набора, которая хранится в репозитории
+LOCAL_CSV = DATA_DIR / "BankChurners.csv"
+
+
+def load_local(path: Path = LOCAL_CSV) -> pd.DataFrame:
+    """
+    Читает локальную копию набора данных из папки data/.
+
+    :param path: путь к CSV-файлу
+    :return: таблица pandas с исходными данными
+    """
+    return pd.read_csv(path)
+
+
+def load_dataset(url: str = DATA_URL, local_path: Path = LOCAL_CSV) -> tuple[pd.DataFrame, str]:
+    """
+    Загружает набор по ссылке, а при недоступной ссылке — из локального файла.
+
+    :return: пара (таблица, описание источника)
+    """
+    try:
+        # Основной способ — прямая загрузка по ссылке
+        return load_from_url(url), f"ссылка {url}"
+    except Exception:
+        # Запасной способ — локальная копия в репозитории
+        return load_local(local_path), f"локальный файл {local_path}"
