@@ -69,3 +69,29 @@ def load_dataset(url: str = DATA_URL, local_path: Path = LOCAL_CSV) -> tuple[pd.
     except Exception:
         # Запасной способ — локальная копия в репозитории
         return load_local(local_path), f"локальный файл {local_path}"
+
+
+def load_user_csv(path) -> pd.DataFrame:
+    """
+    Загружает CSV-файл пользователя с диска (например, выгрузку клиентов).
+
+    :param path: путь к файлу на диске
+    :return: таблица pandas
+    """
+    # Автоматически определяем разделитель (запятая или точка с запятой)
+    return pd.read_csv(path, sep=None, engine="python")
+
+
+def save_dataset(df: pd.DataFrame, path) -> Path:
+    """
+    Сохраняет набор данных в CSV-файл в кодировке UTF-8.
+
+    :param df: таблица для сохранения
+    :param path: путь к файлу
+    :return: путь к сохранённому файлу
+    """
+    path = Path(path)
+    # Создаём папку назначения, если её ещё нет
+    path.parent.mkdir(parents=True, exist_ok=True)
+    df.to_csv(path, index=False, encoding="utf-8")
+    return path
