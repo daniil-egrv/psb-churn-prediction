@@ -228,3 +228,72 @@ def save_dataset(df: pd.DataFrame, path) -> Path:
     except OSError as exc:
         raise DataLoadError(f"Не удалось сохранить файл «{path}»: {exc.strerror}.") from exc
     return path
+
+
+# Столбцы, которые не несут информации для прогноза: идентификатор клиента
+# и два столбца с результатами чужого наивного байесовского классификатора,
+# которые авторы набора оставили по ошибке (в них «подсмотрен» ответ)
+ID_COLUMN = "CLIENTNUM"
+NAIVE_BAYES_PREFIX = "Naive_Bayes_Classifier_"
+
+
+def drop_service_columns(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Удаляет идентификатор клиента CLIENTNUM и оба столбца Naive_Bayes_Classifier_*.
+
+    :param df: исходная таблица
+    :return: новая таблица без служебных столбцов
+    """
+    # Собираем список столбцов для удаления (учитываем, что их может не быть)
+    to_drop = [col for col in df.columns if col == ID_COLUMN or col.startswith(NAIVE_BAYES_PREFIX)]
+    return df.drop(columns=to_drop)
+
+
+# Соответствие значений целевого столбца числовым меткам:
+# 1 — клиент ушёл (отток), 0 — клиент остался
+TARGET_MAPPING = {"Attrited Customer": 1, "Existing Customer": 0}
+
+
+def encode_target(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Переводит столбец Attrition_Flag в числа: «Attrited Customer» = 1, «Existing Customer» = 0.
+
+    Если столбец уже числовой (0 и 1), он остаётся без изменений.
+
+    :param df: таблица с целевым столбцом
+    :return: новая таблица с числовой целевой меткой
+    :raises DataLoadError: если в столбце встретились неизвестные значения
+    """
+    df = df.copy()
+    column = df[TARGET_COLUMN]
+    # Столбец уже закодирован — только проверяем, что там 0 и 1
+    if pd.api.types.is_numeric_dtype(column):
+        if not set(column.dropna().unique()) <= {0, 1}:
+            raise DataLoadError("Целевой столбец Attrition_Flag должен содержать только 0 и 1.")
+        df[TARGET_COLUMN] = column.astype(int)
+        return df
+    # Убираем случайные пробелы по краям и заменяем текст на числа
+    mapped = column.astype(str).str.strip().map(TARGET_MAPPING)
+    unknown = column[mapped.isna()].unique()
+    if len(unknown) > 0:
+        raise DataLoadError(
+            "В столбце Attrition_Flag есть неизвестные значения: "
+            + ", ".join(map(str, unknown[:5]))
+        )
+    df[TARGET_COLUMN] = mapped.astype(int)
+    return df
+
+
+def prepare_dataset(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Полная очистка исходного набора: удаление служебных столбцов, проверка
+    структуры и кодирование целевого признака.
+
+    :param df: исходная таблица BankChurners
+    :return: очищенная таблица, готовая к разбиению на выборки
+    """
+    df = drop_service_columns(df)
+    validate_columns(df)
+    df = encode_target(df)
+    # Оставляем столбцы в фиксированном порядке: признаки, затем целевой
+    return df[REQUIRED_TRAIN_COLUMNS].reset_index(drop=True)
