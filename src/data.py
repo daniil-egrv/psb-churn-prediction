@@ -3,10 +3,18 @@
 Модуль работы с набором данных о держателях кредитных карт.
 
 Источник данных — открытый учебный набор Credit Card Customers (BankChurners)
-с Kaggle (лицензия CC0). Модуль отвечает за загрузку набора по прямой ссылке.
+с Kaggle (лицензия CC0). Модуль отвечает за:
+  * загрузку набора по прямой ссылке;
+  * чтение локальной копии из папки data/, если ссылка недоступна;
+  * загрузку CSV-файла пользователя с диска;
+  * проверку структуры таблицы и понятные сообщения об ошибках на русском;
+  * сохранение набора в файл.
 """
 
+import csv
 import io
+import socket
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -18,57 +26,117 @@ DATA_URL = (
     "resolve/main/BankChurners.csv"
 )
 
+# Страница первоисточника на Kaggle (для README и отчёта)
+KAGGLE_URL = "https://www.kaggle.com/datasets/sakshigoyal7/credit-card-customers"
+
 # Корневая папка проекта и папка с данными (вычисляем от расположения модуля,
 # чтобы код работал при запуске из любой рабочей папки)
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
 
+# Путь к локальной копии набора, которая хранится в репозитории
+LOCAL_CSV = DATA_DIR / "BankChurners.csv"
+
 # Время ожидания ответа сервера при загрузке по ссылке, в секундах
 DOWNLOAD_TIMEOUT = 30
+
+# Ограничение на размер загружаемого файла (защита от случайной загрузки
+# гигантского файла), в байтах — 200 МБ
+MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
+
+# Название целевого столбца исходного набора
+TARGET_COLUMN = "Attrition_Flag"
+
+# Все признаки клиента исходного набора (без идентификатора и целевого столбца)
+FEATURE_COLUMNS = [
+    "Customer_Age",
+    "Gender",
+    "Dependent_count",
+    "Education_Level",
+    "Marital_Status",
+    "Income_Category",
+    "Card_Category",
+    "Months_on_book",
+    "Total_Relationship_Count",
+    "Months_Inactive_12_mon",
+    "Contacts_Count_12_mon",
+    "Credit_Limit",
+    "Total_Revolving_Bal",
+    "Avg_Open_To_Buy",
+    "Total_Amt_Chng_Q4_Q1",
+    "Total_Trans_Amt",
+    "Total_Trans_Ct",
+    "Total_Ct_Chng_Q4_Q1",
+    "Avg_Utilization_Ratio",
+]
+
+# Столбцы, без которых набор нельзя использовать для обучения
+REQUIRED_TRAIN_COLUMNS = FEATURE_COLUMNS + [TARGET_COLUMN]
+
+
+class DataLoadError(Exception):
+    """Ошибка загрузки или проверки данных с сообщением для пользователя на русском."""
+
+
+def _read_csv_bytes(content: bytes, source: str) -> pd.DataFrame:
+    """
+    Преобразует байты CSV-файла в таблицу pandas с проверкой на пустоту.
+
+    :param content: содержимое файла
+    :param source: описание источника для текста ошибки
+    :return: таблица pandas
+    """
+    # Пустой файл (0 байт или только пробелы) сразу отклоняем
+    if not content or not content.strip():
+        raise DataLoadError(f"Файл «{source}» пустой: в нём нет ни одной строки.")
+    try:
+        # sep=None и engine="python" автоматически определяют разделитель
+        df = pd.read_csv(io.BytesIO(content), sep=None, engine="python")
+    except UnicodeDecodeError as exc:
+        raise DataLoadError(
+            f"Не удалось прочитать файл «{source}»: неизвестная кодировка. "
+            "Сохраните файл в кодировке UTF-8."
+        ) from exc
+    except (pd.errors.ParserError, pd.errors.EmptyDataError, csv.Error) as exc:
+        raise DataLoadError(f"Файл «{source}» не похож на CSV-таблицу: {exc}") from exc
+    # Таблица без строк данных (только заголовок) тоже считается пустой
+    if df.empty:
+        raise DataLoadError(f"В файле «{source}» есть заголовок, но нет строк с данными.")
+    return df
 
 
 def load_from_url(url: str = DATA_URL, timeout: int = DOWNLOAD_TIMEOUT) -> pd.DataFrame:
     """
     Загружает CSV-файл набора данных по прямой ссылке.
 
-    :param url: адрес CSV-файла
+    :param url: адрес CSV-файла (http или https)
     :param timeout: время ожидания ответа сервера в секундах
     :return: таблица pandas с исходными данными
+    :raises DataLoadError: при ошибке сети или неверном содержимом
     """
+    # Проверяем, что пользователь указал именно веб-адрес
+    url = (url or "").strip()
+    if not url.lower().startswith(("http://", "https://")):
+        raise DataLoadError("Ссылка должна начинаться с http:// или https://.")
     # Указываем заголовок User-Agent: некоторые серверы отклоняют запросы без него
     request = urllib.request.Request(url, headers={"User-Agent": "churn-service/1.0"})
-    # Скачиваем содержимое файла целиком в память
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        content = response.read()
-    # Читаем байты как CSV-таблицу
-    return pd.read_csv(io.BytesIO(content))
-
-# Путь к локальной копии набора, которая хранится в репозитории
-LOCAL_CSV = DATA_DIR / "BankChurners.csv"
-
-
-def load_local(path: Path = LOCAL_CSV) -> pd.DataFrame:
-    """
-    Читает локальную копию набора данных из папки data/.
-
-    :param path: путь к CSV-файлу
-    :return: таблица pandas с исходными данными
-    """
-    return pd.read_csv(path)
-
-
-def load_dataset(url: str = DATA_URL, local_path: Path = LOCAL_CSV) -> tuple[pd.DataFrame, str]:
-    """
-    Загружает набор по ссылке, а при недоступной ссылке — из локального файла.
-
-    :return: пара (таблица, описание источника)
-    """
     try:
-        # Основной способ — прямая загрузка по ссылке
-        return load_from_url(url), f"ссылка {url}"
-    except Exception:
-        # Запасной способ — локальная копия в репозитории
-        return load_local(local_path), f"локальный файл {local_path}"
+        # Скачиваем содержимое файла с ограничением по размеру
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            content = response.read(MAX_DOWNLOAD_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        # Сервер ответил, но с кодом ошибки (404 — нет файла, 403 — нет доступа)
+        raise DataLoadError(
+            f"Сервер вернул ошибку {exc.code} при загрузке по ссылке. Проверьте адрес."
+        ) from exc
+    except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError) as exc:
+        # Нет сети, неверное имя сервера или истекло время ожидания
+        raise DataLoadError(
+            "Ссылка недоступна: нет подключения к сети или сервер не отвечает."
+        ) from exc
+    if len(content) > MAX_DOWNLOAD_BYTES:
+        raise DataLoadError("Файл по ссылке слишком большой (более 200 МБ).")
+    return _read_csv_bytes(content, url)
 
 
 def load_user_csv(path) -> pd.DataFrame:
@@ -77,9 +145,68 @@ def load_user_csv(path) -> pd.DataFrame:
 
     :param path: путь к файлу на диске
     :return: таблица pandas
+    :raises DataLoadError: если файла нет, он пустой или не является CSV
     """
-    # Автоматически определяем разделитель (запятая или точка с запятой)
-    return pd.read_csv(path, sep=None, engine="python")
+    if path is None or str(path).strip() == "":
+        raise DataLoadError("Файл не выбран.")
+    path = Path(path)
+    if not path.exists():
+        raise DataLoadError(f"Файл «{path.name}» не найден.")
+    if path.is_dir():
+        raise DataLoadError(f"«{path.name}» — это папка, а не файл.")
+    # Читаем файл целиком в память и разбираем как CSV
+    return _read_csv_bytes(path.read_bytes(), path.name)
+
+
+def load_local(path=LOCAL_CSV) -> pd.DataFrame:
+    """
+    Читает локальную копию набора данных из папки data/.
+
+    :param path: путь к CSV-файлу
+    :return: таблица pandas с исходными данными
+    """
+    return load_user_csv(path)
+
+
+def load_dataset(url: str = DATA_URL, local_path=LOCAL_CSV) -> tuple[pd.DataFrame, str]:
+    """
+    Загружает набор по ссылке, а при недоступной ссылке — из локального файла.
+
+    :return: пара (таблица, описание источника)
+    :raises DataLoadError: если недоступны оба источника
+    """
+    try:
+        # Основной способ — прямая загрузка по ссылке
+        return load_from_url(url), f"ссылка {url}"
+    except DataLoadError as url_error:
+        try:
+            # Запасной способ — локальная копия в репозитории
+            df = load_local(local_path)
+        except DataLoadError as local_error:
+            raise DataLoadError(
+                f"Не удалось загрузить данные. По ссылке: {url_error} "
+                f"Локальный файл: {local_error}"
+            ) from local_error
+        return df, f"локальный файл {Path(local_path).name} (ссылка недоступна: {url_error})"
+
+
+def validate_columns(df: pd.DataFrame, required=None) -> None:
+    """
+    Проверяет, что в таблице есть все нужные столбцы.
+
+    :param df: проверяемая таблица
+    :param required: список обязательных столбцов (по умолчанию — для обучения)
+    :raises DataLoadError: если каких-то столбцов не хватает
+    """
+    required = REQUIRED_TRAIN_COLUMNS if required is None else required
+    missing = [col for col in required if col not in df.columns]
+    if missing:
+        # Показываем не больше 8 столбцов, чтобы сообщение оставалось читаемым
+        shown = ", ".join(missing[:8]) + (" и др." if len(missing) > 8 else "")
+        raise DataLoadError(
+            f"В таблице нет нужных столбцов ({len(missing)} шт.): {shown}. "
+            "Ожидается структура набора BankChurners."
+        )
 
 
 def save_dataset(df: pd.DataFrame, path) -> Path:
@@ -89,9 +216,15 @@ def save_dataset(df: pd.DataFrame, path) -> Path:
     :param df: таблица для сохранения
     :param path: путь к файлу
     :return: путь к сохранённому файлу
+    :raises DataLoadError: если таблица пустая или запись невозможна
     """
+    if df is None or df.empty:
+        raise DataLoadError("Нечего сохранять: набор данных пустой.")
     path = Path(path)
-    # Создаём папку назначения, если её ещё нет
-    path.parent.mkdir(parents=True, exist_ok=True)
-    df.to_csv(path, index=False, encoding="utf-8")
+    try:
+        # Создаём папку назначения, если её ещё нет
+        path.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(path, index=False, encoding="utf-8")
+    except OSError as exc:
+        raise DataLoadError(f"Не удалось сохранить файл «{path}»: {exc.strerror}.") from exc
     return path
