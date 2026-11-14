@@ -6,13 +6,16 @@
 пути сохраняют рисунок в файл PNG (папка results/figures/).
 """
 
+import sys
 from pathlib import Path
 
 import matplotlib
 
-# Режим без графического окна: рисунки только сохраняются в файлы
-# (нужно для работы на сервере и внутри веб-приложения)
-matplotlib.use("Agg")
+# Вне Jupyter включаем режим без графического окна: рисунки только сохраняются
+# в файлы (нужно для работы на сервере и внутри веб-приложения). В тетради
+# оставляем встроенный режим, чтобы графики показывались под ячейками.
+if "ipykernel" not in sys.modules:
+    matplotlib.use("Agg")
 
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
