@@ -1,0 +1,172 @@
+# -*- coding: utf-8 -*-
+"""
+Модуль построения графиков с русскими подписями.
+
+Все функции возвращают объект Figure библиотеки matplotlib и при указании
+пути сохраняют рисунок в файл PNG (папка results/figures/).
+"""
+
+from pathlib import Path
+
+import matplotlib
+
+# Режим без графического окна: рисунки только сохраняются в файлы
+# (нужно для работы на сервере и внутри веб-приложения)
+matplotlib.use("Agg")
+
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+# Папка для сохранения рисунков
+FIGURES_DIR = Path(__file__).resolve().parent.parent / "results" / "figures"
+
+# Русские названия признаков для подписей на графиках
+FEATURE_NAMES_RU = {
+    "Customer_Age": "Возраст клиента",
+    "Gender": "Пол",
+    "Dependent_count": "Число иждивенцев",
+    "Education_Level": "Образование",
+    "Marital_Status": "Семейное положение",
+    "Income_Category": "Категория дохода",
+    "Card_Category": "Категория карты",
+    "Months_on_book": "Срок обслуживания, мес.",
+    "Total_Relationship_Count": "Число продуктов банка",
+    "Months_Inactive_12_mon": "Месяцев без активности за год",
+    "Contacts_Count_12_mon": "Обращений в банк за год",
+    "Credit_Limit": "Кредитный лимит",
+    "Total_Revolving_Bal": "Возобновляемый остаток долга",
+    "Avg_Open_To_Buy": "Доступный остаток лимита",
+    "Total_Amt_Chng_Q4_Q1": "Изменение суммы операций Q4/Q1",
+    "Total_Trans_Amt": "Сумма операций за год",
+    "Total_Trans_Ct": "Число операций за год",
+    "Total_Ct_Chng_Q4_Q1": "Изменение числа операций Q4/Q1",
+    "Avg_Utilization_Ratio": "Средняя загрузка лимита",
+    "Attrition_Flag": "Отток (1 — ушёл)",
+}
+
+# Подписи классов целевого признака
+CLASS_NAMES = {0: "Остался", 1: "Ушёл"}
+
+# Цвета классов: остался — синий, ушёл — оранжевый
+CLASS_COLORS = {0: "#4C72B0", 1: "#DD8452"}
+
+
+def ru(name: str) -> str:
+    """Возвращает русское название признака (или исходное, если перевода нет)."""
+    return FEATURE_NAMES_RU.get(name, name)
+
+
+def _save(fig, path):
+    """Сохраняет рисунок в файл, если указан путь, и возвращает рисунок."""
+    if path is not None:
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        fig.savefig(path, dpi=150, bbox_inches="tight")
+    return fig
+
+
+def plot_class_distribution(df: pd.DataFrame, target: str = "Attrition_Flag", path=None):
+    """Столбчатая диаграмма распределения классов «остался / ушёл»."""
+    counts = df[target].value_counts().sort_index()
+    fig, ax = plt.subplots(figsize=(6, 4))
+    bars = ax.bar(
+        [CLASS_NAMES[k] for k in counts.index],
+        counts.values,
+        color=[CLASS_COLORS[k] for k in counts.index],
+    )
+    # Подписываем над столбцами количество и долю клиентов
+    for bar, value in zip(bars, counts.values):
+        ax.annotate(
+            f"{value} ({value / counts.sum():.1%})",
+            (bar.get_x() + bar.get_width() / 2, bar.get_height()),
+            ha="center",
+            va="bottom",
+        )
+    ax.set_title("Распределение клиентов по классам")
+    ax.set_xlabel("Класс клиента")
+    ax.set_ylabel("Количество клиентов")
+    ax.set_ylim(0, counts.max() * 1.15)
+    fig.tight_layout()
+    return _save(fig, path)
+
+
+def plot_numeric_histograms(df: pd.DataFrame, columns, path=None):
+    """Гистограммы распределения числовых признаков (сетка по 4 в ряд)."""
+    columns = list(columns)
+    n_cols = 4
+    n_rows = int(np.ceil(len(columns) / n_cols))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(16, 3.2 * n_rows))
+    axes = np.atleast_1d(axes).ravel()
+    for ax, col in zip(axes, columns):
+        ax.hist(df[col], bins=30, color="#4C72B0", edgecolor="white")
+        ax.set_title(ru(col), fontsize=10)
+        ax.set_ylabel("Клиентов")
+    # Лишние пустые оси скрываем
+    for ax in axes[len(columns):]:
+        ax.set_visible(False)
+    fig.suptitle("Гистограммы числовых признаков", fontsize=14)
+    fig.tight_layout()
+    return _save(fig, path)
+
+
+def plot_correlation_matrix(df: pd.DataFrame, path=None):
+    """Тепловая карта матрицы корреляций Пирсона числовых признаков."""
+    corr = df.select_dtypes("number").corr()
+    labels = [ru(c) for c in corr.columns]
+    fig, ax = plt.subplots(figsize=(12, 10))
+    image = ax.imshow(corr.values, cmap="coolwarm", vmin=-1, vmax=1)
+    ax.set_xticks(range(len(labels)))
+    ax.set_xticklabels(labels, rotation=60, ha="right", fontsize=8)
+    ax.set_yticks(range(len(labels)))
+    ax.set_yticklabels(labels, fontsize=8)
+    # Подписываем значения коэффициентов в ячейках
+    for i in range(len(labels)):
+        for j in range(len(labels)):
+            ax.text(j, i, f"{corr.values[i, j]:.2f}", ha="center", va="center", fontsize=6)
+    fig.colorbar(image, ax=ax, label="Коэффициент корреляции")
+    ax.set_title("Матрица корреляций числовых признаков")
+    fig.tight_layout()
+    return _save(fig, path)
+
+
+def plot_numeric_by_class(df: pd.DataFrame, columns, target="Attrition_Flag", path=None):
+    """Диаграммы размаха числовых признаков в разрезе «ушёл / остался»."""
+    columns = list(columns)
+    n_cols = 4
+    n_rows = int(np.ceil(len(columns) / n_cols))
+    fig, axes = plt.subplots(n_rows, n_cols, figsize=(16, 3.4 * n_rows))
+    axes = np.atleast_1d(axes).ravel()
+    for ax, col in zip(axes, columns):
+        groups = [df.loc[df[target] == k, col] for k in (0, 1)]
+        box = ax.boxplot(groups, patch_artist=True, showfliers=False)
+        ax.set_xticks([1, 2])
+        ax.set_xticklabels([CLASS_NAMES[0], CLASS_NAMES[1]])
+        # Раскрашиваем «ящики» цветами классов
+        for patch, k in zip(box["boxes"], (0, 1)):
+            patch.set_facecolor(CLASS_COLORS[k])
+        ax.set_title(ru(col), fontsize=10)
+    for ax in axes[len(columns):]:
+        ax.set_visible(False)
+    fig.suptitle("Числовые признаки в разрезе «ушёл / остался»", fontsize=14)
+    fig.tight_layout()
+    return _save(fig, path)
+
+
+def plot_categorical_churn(df: pd.DataFrame, columns, target="Attrition_Flag", path=None):
+    """Доля ушедших клиентов по значениям категориальных признаков."""
+    columns = list(columns)
+    fig, axes = plt.subplots(1, len(columns), figsize=(4 * len(columns), 4))
+    axes = np.atleast_1d(axes)
+    overall = df[target].mean()
+    for ax, col in zip(axes, columns):
+        rate = df.groupby(col)[target].mean().sort_values()
+        ax.barh(rate.index.astype(str), rate.values * 100, color=CLASS_COLORS[1])
+        # Пунктиром отмечаем среднюю долю оттока по всему набору
+        ax.axvline(overall * 100, color="black", linestyle="--", label="Средняя доля")
+        ax.set_title(ru(col), fontsize=10)
+        ax.set_xlabel("Доля ушедших, %")
+    axes[0].legend(loc="lower right", fontsize=8)
+    fig.suptitle("Доля ушедших клиентов по категориям", fontsize=14)
+    fig.tight_layout()
+    return _save(fig, path)
