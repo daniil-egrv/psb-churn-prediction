@@ -13,12 +13,14 @@
 import json
 from pathlib import Path
 
+import joblib
 import numpy as np
 import pandas as pd
+from sklearn.compose import ColumnTransformer
 from sklearn.model_selection import train_test_split
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-from src.data import DATA_DIR, TARGET_COLUMN, DataLoadError
+from src.data import DATA_DIR, PROJECT_ROOT, TARGET_COLUMN, DataLoadError
 
 # Фиксированное зерно генератора случайных чисел: при повторном запуске
 # разбиение и обучение дают те же результаты
@@ -31,6 +33,9 @@ TEST_SIZE = 0.2
 
 # Файл, где хранятся номера строк каждой выборки
 SPLIT_FILE = DATA_DIR / "split_indices.json"
+
+# Файл обученного преобразователя признаков (кодировщик + масштабирование)
+PREPROCESSOR_FILE = PROJECT_ROOT / "preprocessor.joblib"
 
 # Числовые признаки, оставленные после анализа корреляций
 # (удалены Avg_Open_To_Buy — дубль кредитного лимита, и Months_on_book —
@@ -175,7 +180,7 @@ def build_categorical_encoder() -> OneHotEncoder:
     Создаёт кодировщик one-hot с заранее заданным списком категорий.
 
     Список категорий фиксирован, поэтому число столбцов после кодирования
-    всегда одинаковое (31 столбец), даже если в выборке встретились не все значения.
+    всегда одинаковое (23 столбца), даже если в выборке встретились не все значения.
     """
     return OneHotEncoder(
         categories=[CATEGORY_VALUES[col] for col in CATEGORICAL_FEATURES],
@@ -183,3 +188,122 @@ def build_categorical_encoder() -> OneHotEncoder:
         sparse_output=False,
         dtype=np.float32,
     )
+
+
+# ---------------------------------------------------------------------------
+# Масштабирование числовых признаков и общий преобразователь
+# ---------------------------------------------------------------------------
+
+
+def build_preprocessor() -> ColumnTransformer:
+    """
+    Создаёт преобразователь признаков: StandardScaler для числовых признаков
+    и one-hot для категориальных.
+
+    StandardScaler приводит каждый числовой признак к среднему 0 и
+    стандартному отклонению 1: z = (x - μ) / σ. Это важно для нейросети,
+    иначе признаки с большими значениями (кредитный лимит — тысячи) подавляют
+    признаки с малыми (загрузка лимита — от 0 до 1).
+    """
+    return ColumnTransformer(
+        transformers=[
+            ("numeric", StandardScaler(), NUMERIC_FEATURES),
+            ("categorical", build_categorical_encoder(), CATEGORICAL_FEATURES),
+        ],
+        remainder="drop",
+        verbose_feature_names_out=False,
+    )
+
+
+def fit_preprocessor(x_train: pd.DataFrame) -> ColumnTransformer:
+    """
+    Обучает преобразователь только на обучающей выборке.
+
+    Средние и отклонения считаются только по обучающей части, чтобы сведения
+    о проверочной и тестовой выборках не «просочились» в модель.
+    """
+    preprocessor = build_preprocessor()
+    preprocessor.fit(x_train[MODEL_FEATURES])
+    return preprocessor
+
+
+def transform_features(preprocessor: ColumnTransformer, x: pd.DataFrame) -> np.ndarray:
+    """Преобразует таблицу признаков в числовую матрицу float32 для моделей."""
+    return preprocessor.transform(x[MODEL_FEATURES]).astype(np.float32)
+
+
+def get_feature_names(preprocessor: ColumnTransformer) -> list:
+    """Возвращает названия столбцов матрицы после преобразования."""
+    return list(preprocessor.get_feature_names_out())
+
+
+def save_preprocessor(preprocessor: ColumnTransformer, path=PREPROCESSOR_FILE) -> Path:
+    """Сохраняет обученный преобразователь в файл joblib."""
+    path = Path(path)
+    joblib.dump(preprocessor, path)
+    return path
+
+
+def load_preprocessor(path=PREPROCESSOR_FILE) -> ColumnTransformer:
+    """
+    Загружает преобразователь из файла joblib.
+
+    :raises DataLoadError: если файла нет или он повреждён
+    """
+    path = Path(path)
+    if not path.exists():
+        raise DataLoadError(f"Файл преобразователя «{path.name}» не найден.")
+    try:
+        return joblib.load(path)
+    except Exception as exc:
+        raise DataLoadError(f"Файл преобразователя «{path.name}» повреждён.") from exc
+
+
+# ---------------------------------------------------------------------------
+# Проверка данных клиентов перед прогнозом
+# ---------------------------------------------------------------------------
+
+
+def validate_client_data(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Проверяет таблицу клиентов перед прогнозом и приводит типы.
+
+    Проверки: наличие всех признаков модели, числа в числовых полях без
+    пропусков, допустимые значения категорий.
+
+    :param df: таблица клиентов (одна или несколько строк)
+    :return: таблица только с признаками модели в нужном порядке
+    :raises DataLoadError: с описанием первой найденной проблемы на русском
+    """
+    if df is None or len(df) == 0:
+        raise DataLoadError("Нет данных клиентов для прогноза.")
+    missing = [col for col in MODEL_FEATURES if col not in df.columns]
+    if missing:
+        raise DataLoadError(
+            "В данных нет нужных столбцов: " + ", ".join(missing[:8])
+            + (" и др." if len(missing) > 8 else "") + "."
+        )
+    result = df[MODEL_FEATURES].copy()
+    # Числовые поля: пытаемся превратить в числа, запятую считаем десятичным знаком
+    for col in NUMERIC_FEATURES:
+        as_text = result[col].astype(str).str.strip().str.replace(",", ".", regex=False)
+        converted = pd.to_numeric(as_text, errors="coerce")
+        bad_rows = converted.isna()
+        if bad_rows.any():
+            row = int(np.flatnonzero(bad_rows.to_numpy())[0]) + 1
+            value = df[col].iloc[row - 1]
+            raise DataLoadError(
+                f"В поле «{col}» (строка {row}) должно быть число, а указано «{value}»."
+            )
+        result[col] = converted.astype(float)
+    # Категориальные поля: значение должно входить в известный список
+    for col, allowed in CATEGORY_VALUES.items():
+        values = result[col].astype(str).str.strip()
+        unknown = sorted(set(values) - set(allowed))
+        if unknown:
+            raise DataLoadError(
+                f"Неизвестное значение «{unknown[0]}» в поле «{col}». "
+                f"Допустимые значения: {', '.join(allowed)}."
+            )
+        result[col] = values
+    return result.reset_index(drop=True)
