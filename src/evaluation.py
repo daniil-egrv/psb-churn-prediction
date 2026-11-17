@@ -1,0 +1,131 @@
+# -*- coding: utf-8 -*-
+"""
+Модуль оценки качества моделей прогнозирования оттока.
+
+Считает метрики по классу «ушёл» (1): Accuracy, F1, полноту (recall),
+точность (precision), ROC-AUC, а также матрицу ошибок. Содержит базовую
+линию «все клиенты остаются» и сохранение метрик в results/metrics.csv.
+"""
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    f1_score,
+    precision_score,
+    recall_score,
+    roc_auc_score,
+)
+
+from src.data import PROJECT_ROOT
+
+# Папка с результатами и файл с таблицей метрик
+RESULTS_DIR = PROJECT_ROOT / "results"
+METRICS_FILE = RESULTS_DIR / "metrics.csv"
+
+# Порог решения по умолчанию: вероятность ухода >= 0.5 — «уйдёт»
+DEFAULT_THRESHOLD = 0.5
+
+# Русские названия метрик для таблиц и графиков
+METRIC_NAMES_RU = {
+    "accuracy": "Accuracy",
+    "f1": "F1 (ушёл)",
+    "recall": "Полнота (ушёл)",
+    "precision": "Точность (ушёл)",
+    "roc_auc": "ROC-AUC",
+}
+
+
+def probabilities_to_labels(y_prob, threshold: float = DEFAULT_THRESHOLD) -> np.ndarray:
+    """Переводит вероятности ухода в метки 0/1 по порогу решения."""
+    return (np.asarray(y_prob, dtype=float) >= threshold).astype(int)
+
+
+def compute_metrics(y_true, y_prob, threshold: float = DEFAULT_THRESHOLD) -> dict:
+    """
+    Считает метрики качества по классу «ушёл».
+
+    Формулы (TP, FP, FN, TN — элементы матрицы ошибок):
+      Accuracy  = (TP + TN) / (TP + TN + FP + FN)
+      Precision = TP / (TP + FP)       — точность по классу «ушёл»
+      Recall    = TP / (TP + FN)       — полнота по классу «ушёл»
+      F1        = 2 · P · R / (P + R)  — гармоническое среднее точности и полноты
+      ROC-AUC   — площадь под ROC-кривой (качество ранжирования вероятностей)
+
+    :param y_true: истинные метки (0/1)
+    :param y_prob: вероятности ухода (от 0 до 1)
+    :param threshold: порог решения
+    :return: словарь метрик
+    """
+    y_true = np.asarray(y_true).astype(int).ravel()
+    y_prob = np.asarray(y_prob, dtype=float).ravel()
+    y_pred = probabilities_to_labels(y_prob, threshold)
+    metrics = {
+        "accuracy": accuracy_score(y_true, y_pred),
+        "f1": f1_score(y_true, y_pred, zero_division=0),
+        "recall": recall_score(y_true, y_pred, zero_division=0),
+        "precision": precision_score(y_true, y_pred, zero_division=0),
+    }
+    # ROC-AUC не определена, если в выборке только один класс
+    # или все вероятности одинаковые (как у базовой линии)
+    if len(np.unique(y_true)) < 2 or np.allclose(y_prob, y_prob[0]):
+        metrics["roc_auc"] = 0.5
+    else:
+        metrics["roc_auc"] = roc_auc_score(y_true, y_prob)
+    return {name: float(value) for name, value in metrics.items()}
+
+
+def get_confusion_matrix(y_true, y_prob, threshold: float = DEFAULT_THRESHOLD) -> np.ndarray:
+    """
+    Возвращает матрицу ошибок 2×2: строки — истинный класс, столбцы — прогноз.
+
+    [[TN, FP],
+     [FN, TP]]
+    """
+    y_pred = probabilities_to_labels(y_prob, threshold)
+    return confusion_matrix(np.asarray(y_true).astype(int).ravel(), y_pred, labels=[0, 1])
+
+
+def baseline_probabilities(n: int) -> np.ndarray:
+    """
+    Прогноз базовой линии «все остаются»: вероятность ухода 0 для каждого клиента.
+
+    Такая «модель» даёт Accuracy около 84% (доля оставшихся), но не находит
+    ни одного ушедшего клиента — это нижняя граница для сравнения.
+    """
+    return np.zeros(n, dtype=float)
+
+
+def evaluate_baseline(y_true) -> dict:
+    """Считает метрики базовой линии «все остаются»."""
+    return compute_metrics(y_true, baseline_probabilities(len(y_true)))
+
+
+def metrics_row(name: str, metrics: dict, **extra) -> dict:
+    """Формирует строку таблицы метрик: модель, метрики и доп. поля (время и т.п.)."""
+    row = {"model": name}
+    row.update({key: round(value, 4) for key, value in metrics.items()})
+    row.update(extra)
+    return row
+
+
+def save_metrics(rows, path=METRICS_FILE) -> Path:
+    """
+    Сохраняет таблицу метрик в CSV-файл (results/metrics.csv).
+
+    Если в файле уже есть строка модели с тем же именем и выборкой,
+    она заменяется новой.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    new = pd.DataFrame(list(rows))
+    if path.exists():
+        old = pd.read_csv(path)
+        keys = ["model", "dataset"] if "dataset" in new.columns else ["model"]
+        merged = pd.concat([old, new], ignore_index=True)
+        new = merged.drop_duplicates(subset=keys, keep="last")
+    new.to_csv(path, index=False, encoding="utf-8")
+    return path
