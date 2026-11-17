@@ -19,6 +19,8 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
+import torch
+from torch.utils.data import DataLoader, TensorDataset
 
 from src.data import DATA_DIR, PROJECT_ROOT, TARGET_COLUMN, DataLoadError
 
@@ -33,6 +35,9 @@ TEST_SIZE = 0.2
 
 # Файл, где хранятся номера строк каждой выборки
 SPLIT_FILE = DATA_DIR / "split_indices.json"
+
+# Размер пакета (batch) при обучении нейросети
+BATCH_SIZE = 64
 
 # Файл обученного преобразователя признаков (кодировщик + масштабирование)
 PREPROCESSOR_FILE = PROJECT_ROOT / "preprocessor.joblib"
@@ -307,3 +312,60 @@ def validate_client_data(df: pd.DataFrame) -> pd.DataFrame:
             )
         result[col] = values
     return result.reset_index(drop=True)
+
+
+# ---------------------------------------------------------------------------
+# Тензоры PyTorch и загрузчики пакетов
+# ---------------------------------------------------------------------------
+
+
+def to_tensor_dataset(x: np.ndarray, y: np.ndarray) -> TensorDataset:
+    """
+    Упаковывает матрицу признаков и метки в TensorDataset.
+
+    Метки приводятся к форме (N, 1), как выход нейросети с одним нейроном.
+    """
+    features = torch.as_tensor(x, dtype=torch.float32)
+    labels = torch.as_tensor(y, dtype=torch.float32).reshape(-1, 1)
+    return TensorDataset(features, labels)
+
+
+def make_dataloader(
+    x: np.ndarray, y: np.ndarray, batch_size: int = BATCH_SIZE,
+    shuffle: bool = False, seed: int = RANDOM_STATE,
+) -> DataLoader:
+    """
+    Создаёт загрузчик DataLoader, который выдаёт данные пакетами.
+
+    Для обучающей выборки пакеты перемешиваются (shuffle=True) с фиксированным
+    генератором, чтобы порядок был воспроизводимым.
+    """
+    generator = torch.Generator().manual_seed(seed)
+    return DataLoader(
+        to_tensor_dataset(x, y), batch_size=batch_size, shuffle=shuffle, generator=generator
+    )
+
+
+def prepare_data(df: pd.DataFrame, split: dict | None = None, preprocessor=None) -> dict:
+    """
+    Полная подготовка данных к обучению: разбиение, преобразование признаков.
+
+    :param df: очищенный набор (результат data.prepare_dataset)
+    :param split: индексы выборок; если не заданы — читаются из файла,
+        а при его отсутствии вычисляются заново
+    :param preprocessor: готовый преобразователь; если не задан — обучается
+        на обучающей выборке
+    :return: словарь с матрицами X_*, метками y_*, исходными таблицами и преобразователем
+    """
+    if split is None:
+        split = load_split_indices() if SPLIT_FILE.exists() else split_dataset(df)
+    frames = get_split_frames(df, split)
+    if preprocessor is None:
+        preprocessor = fit_preprocessor(frames["train"][0])
+    prepared = {"preprocessor": preprocessor, "split": split,
+                "feature_names": get_feature_names(preprocessor)}
+    for name, (x_frame, y) in frames.items():
+        prepared[f"X_{name}"] = transform_features(preprocessor, x_frame)
+        prepared[f"y_{name}"] = y
+        prepared[f"frame_{name}"] = x_frame
+    return prepared
