@@ -2,7 +2,8 @@
 """
 Модуль обучения моделей прогнозирования оттока.
 
-Содержит цикл обучения нейросети MLP по эпохам с замером времени.
+Содержит цикл обучения нейросети MLP по эпохам: после каждой эпохи
+считаются потери и F1 на обучающей и проверочной выборках, замеряется время.
 """
 
 import random
@@ -12,6 +13,7 @@ import numpy as np
 import torch
 from torch import nn
 
+from src.evaluation import DEFAULT_THRESHOLD, compute_metrics
 from src.models import DEFAULT_HIDDEN_SIZES, ChurnMLP
 from src.preprocessing import BATCH_SIZE, RANDOM_STATE, make_dataloader
 
@@ -54,6 +56,24 @@ def train_one_epoch(model, loader, loss_fn, optimizer) -> float:
     return total_loss / total_count
 
 
+@torch.no_grad()
+def evaluate_epoch(model, x: np.ndarray, y: np.ndarray, loss_fn,
+                   threshold: float = DEFAULT_THRESHOLD) -> tuple[float, float]:
+    """
+    Считает потери и F1 по классу «ушёл» на всей выборке после эпохи.
+
+    :return: (потери, F1)
+    """
+    model.eval()
+    features = torch.as_tensor(x, dtype=torch.float32)
+    labels = torch.as_tensor(y, dtype=torch.float32).reshape(-1, 1)
+    logits = model(features)
+    loss = loss_fn(logits, labels).item()
+    probabilities = torch.sigmoid(logits).squeeze(1).numpy()
+    f1 = compute_metrics(y, probabilities, threshold)["f1"]
+    return loss, f1
+
+
 def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
               learning_rate: float = DEFAULT_LEARNING_RATE,
               hidden_sizes=DEFAULT_HIDDEN_SIZES, seed: int = RANDOM_STATE,
@@ -76,12 +96,20 @@ def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
     # BCEWithLogitsLoss = сигмоида + бинарная кросс-энтропия (BCE) в одной функции
     loss_fn = nn.BCEWithLogitsLoss()
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
-    history = {"epoch": [], "train_loss": []}
+    history = {"epoch": [], "train_loss": [], "valid_loss": [],
+               "train_f1": [], "valid_f1": [], "epoch_time": []}
     start = time.perf_counter()
     for epoch in range(1, epochs + 1):
-        train_loss = train_one_epoch(model, loader, loss_fn, optimizer)
-        history["epoch"].append(epoch)
-        history["train_loss"].append(train_loss)
-        log(f"Эпоха {epoch:3d}/{epochs}: потери на обучении {train_loss:.4f}")
+        epoch_start = time.perf_counter()
+        train_one_epoch(model, loader, loss_fn, optimizer)
+        # После эпохи оцениваем модель на всей обучающей и проверочной выборках
+        train_loss, train_f1 = evaluate_epoch(model, prepared["X_train"], prepared["y_train"], loss_fn)
+        valid_loss, valid_f1 = evaluate_epoch(model, prepared["X_valid"], prepared["y_valid"], loss_fn)
+        for key, value in (("epoch", epoch), ("train_loss", train_loss), ("valid_loss", valid_loss),
+                           ("train_f1", train_f1), ("valid_f1", valid_f1),
+                           ("epoch_time", time.perf_counter() - epoch_start)):
+            history[key].append(value)
+        log(f"Эпоха {epoch:3d}/{epochs}: потери {train_loss:.4f} / {valid_loss:.4f}, "
+            f"F1 {train_f1:.4f} / {valid_f1:.4f} (обучение / проверка)")
     training_time = time.perf_counter() - start
     return model, history, training_time
