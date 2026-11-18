@@ -173,3 +173,49 @@ def plot_categorical_churn(df: pd.DataFrame, columns, target="Attrition_Flag", p
     fig.suptitle("Доля ушедших клиентов по категориям", fontsize=14)
     fig.tight_layout()
     return _save(fig, path)
+
+
+def plot_training_history(history: dict, title: str = "", path=None, best_epoch=None):
+    """
+    Два графика по эпохам: «Изменение функции потерь» и «Изменение F1».
+
+    :param history: словарь истории обучения из training.train_mlp
+    :param title: название модели для заголовка
+    :param best_epoch: эпоха, на которой сохранены лучшие веса (отмечается линией)
+    """
+    epochs = history["epoch"]
+    fig, (ax_loss, ax_f1) = plt.subplots(1, 2, figsize=(13, 4.5))
+    ax_loss.plot(epochs, history["train_loss"], marker="o", markersize=3, label="Обучающая выборка")
+    ax_loss.plot(epochs, history["valid_loss"], marker="o", markersize=3, label="Проверочная выборка")
+    ax_loss.set_title("Функция потерь по эпохам")
+    ax_loss.set_xlabel("Эпоха")
+    ax_loss.set_ylabel("Потери (BCE)")
+    ax_f1.plot(epochs, history["train_f1"], marker="o", markersize=3, label="Обучающая выборка")
+    ax_f1.plot(epochs, history["valid_f1"], marker="o", markersize=3, label="Проверочная выборка")
+    ax_f1.set_title("F1 по классу «ушёл» по эпохам")
+    ax_f1.set_xlabel("Эпоха")
+    ax_f1.set_ylabel("F1")
+    for ax in (ax_loss, ax_f1):
+        if best_epoch is not None:
+            ax.axvline(best_epoch, color="gray", linestyle="--", label=f"Лучшая эпоха ({best_epoch})")
+        ax.grid(alpha=0.3)
+        ax.legend()
+    if title:
+        fig.suptitle(title, fontsize=13)
+    fig.tight_layout()
+    return _save(fig, path)
+
+
+def plot_loss_curve(history: dict, title: str = "Изменение функции потерь по эпохам", path=None):
+    """Один график потерь по эпохам (используется во вкладке «Обучение» приложения)."""
+    fig, ax = plt.subplots(figsize=(7, 4))
+    ax.plot(history["epoch"], history["train_loss"], marker="o", markersize=3, label="Обучающая выборка")
+    if history.get("valid_loss"):
+        ax.plot(history["epoch"], history["valid_loss"], marker="o", markersize=3, label="Проверочная выборка")
+    ax.set_title(title)
+    ax.set_xlabel("Эпоха")
+    ax.set_ylabel("Потери")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    return _save(fig, path)
