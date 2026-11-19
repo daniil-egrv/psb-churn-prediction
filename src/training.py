@@ -113,3 +113,21 @@ def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
             f"F1 {train_f1:.4f} / {valid_f1:.4f} (обучение / проверка)")
     training_time = time.perf_counter() - start
     return model, history, training_time
+
+
+def train_gradient_boosting(prepared: dict, seed: int = RANDOM_STATE,
+                            max_iter: int = 300, learning_rate: float = 0.1, log=print):
+    """
+    Обучает модель сравнения HistGradientBoostingClassifier на той же
+    обучающей выборке, что и нейросеть.
+
+    :return: (модель, время обучения в секундах)
+    """
+    from src.models import build_gradient_boosting
+
+    model = build_gradient_boosting(random_state=seed, max_iter=max_iter, learning_rate=learning_rate)
+    start = time.perf_counter()
+    model.fit(prepared["X_train"], prepared["y_train"].astype(int))
+    training_time = time.perf_counter() - start
+    log(f"Градиентный бустинг обучен за {training_time:.1f} с ({max_iter} деревьев)")
+    return model, training_time

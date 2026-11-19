@@ -169,3 +169,69 @@ def load_mlp(path) -> tuple[ChurnMLP, dict]:
         raise ModelLoadError(f"Веса в файле «{path.name}» не подходят к архитектуре модели.") from exc
     model.eval()
     return model, checkpoint
+
+
+# ---------------------------------------------------------------------------
+# Модель сравнения: градиентный бустинг (scikit-learn)
+# ---------------------------------------------------------------------------
+
+import joblib  # noqa: E402
+from sklearn.ensemble import HistGradientBoostingClassifier  # noqa: E402
+
+
+def build_gradient_boosting(random_state: int = 42, max_iter: int = 300,
+                            learning_rate: float = 0.1) -> HistGradientBoostingClassifier:
+    """
+    Создаёт модель сравнения HistGradientBoostingClassifier.
+
+    Градиентный бустинг строит ансамбль решающих деревьев: каждое следующее
+    дерево исправляет ошибки предыдущих. Ранняя остановка по внутренней
+    проверочной части отключена, чтобы модель обучалась строго на тех же
+    выборках, что и нейросеть.
+    """
+    return HistGradientBoostingClassifier(
+        max_iter=max_iter,
+        learning_rate=learning_rate,
+        early_stopping=False,
+        random_state=random_state,
+    )
+
+
+def save_sklearn_model(model, path, threshold: float = 0.5, name: str = "",
+                       feature_names=None, extra: dict | None = None) -> Path:
+    """Сохраняет модель scikit-learn в файл .joblib вместе со сведениями о ней."""
+    payload = {
+        "model_type": "sklearn",
+        "name": name,
+        "author": AUTHOR,
+        "thesis_topic": THESIS_TOPIC,
+        "created": datetime.datetime.now().isoformat(timespec="seconds"),
+        "model": model,
+        "threshold": float(threshold),
+        "feature_names": list(feature_names or []),
+        "extra": _plain(extra or {}),
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    joblib.dump(payload, path)
+    return path
+
+
+def load_sklearn_model(path) -> tuple[object, dict]:
+    """
+    Загружает модель scikit-learn из файла .joblib.
+
+    :raises ModelLoadError: если файла нет, он повреждён или в нём не модель проекта
+    """
+    path = Path(path)
+    if not path.exists():
+        raise ModelLoadError(f"Файл модели «{path.name}» не найден.")
+    try:
+        payload = joblib.load(path)
+    except Exception as exc:
+        raise ModelLoadError(f"Файл «{path.name}» повреждён или не является моделью joblib.") from exc
+    if not isinstance(payload, dict) or payload.get("model_type") != "sklearn":
+        raise ModelLoadError(f"Файл «{path.name}» не содержит модель этого проекта.")
+    if not hasattr(payload.get("model"), "predict_proba"):
+        raise ModelLoadError(f"Модель в файле «{path.name}» не умеет считать вероятности.")
+    return payload["model"], payload
