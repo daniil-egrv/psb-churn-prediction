@@ -89,3 +89,83 @@ class ChurnMLP(nn.Module):
 def count_parameters(model: nn.Module) -> int:
     """Считает число обучаемых параметров нейросети."""
     return sum(p.numel() for p in model.parameters() if p.requires_grad)
+
+
+# ---------------------------------------------------------------------------
+# Сохранение и загрузка нейросети
+# ---------------------------------------------------------------------------
+
+import datetime  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+# Корень проекта: файлы model1.pt, model2.pt, model3.joblib лежат в нём
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+class ModelLoadError(Exception):
+    """Ошибка загрузки или сохранения модели с сообщением на русском."""
+
+
+def _plain(value):
+    """Приводит числа NumPy и вложенные структуры к обычным типам Python
+    (так файл .pt можно безопасно загрузить с weights_only=True)."""
+    if isinstance(value, dict):
+        return {str(k): _plain(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    if hasattr(value, "item") and not isinstance(value, torch.Tensor):
+        return value.item()
+    return value
+
+
+def save_mlp(model: ChurnMLP, path, threshold: float = 0.5, name: str = "",
+             feature_names=None, extra: dict | None = None) -> Path:
+    """
+    Сохраняет нейросеть в файл .pt в виде словаря.
+
+    Поля словаря: тип модели, веса (state_dict), архитектура, порог решения,
+    ФИО автора и тема ВКР, названия признаков и дополнительные сведения
+    (параметры обучения, время, метрики, история по эпохам).
+    """
+    checkpoint = {
+        "model_type": "mlp",
+        "name": name,
+        "author": AUTHOR,
+        "thesis_topic": THESIS_TOPIC,
+        "created": datetime.datetime.now().isoformat(timespec="seconds"),
+        "architecture": model.config,
+        "state_dict": model.state_dict(),
+        "threshold": float(threshold),
+        "feature_names": list(feature_names or []),
+        "extra": _plain(extra or {}),
+    }
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(checkpoint, path)
+    return path
+
+
+def load_mlp(path) -> tuple[ChurnMLP, dict]:
+    """
+    Загружает нейросеть из файла .pt.
+
+    :return: (модель в режиме прогноза, словарь сведений из файла)
+    :raises ModelLoadError: если файла нет, он повреждён или это не нейросеть проекта
+    """
+    path = Path(path)
+    if not path.exists():
+        raise ModelLoadError(f"Файл модели «{path.name}» не найден.")
+    try:
+        # weights_only=True запрещает выполнение произвольного кода из файла
+        checkpoint = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception as exc:
+        raise ModelLoadError(f"Файл «{path.name}» повреждён или не является моделью PyTorch.") from exc
+    if not isinstance(checkpoint, dict) or checkpoint.get("model_type") != "mlp":
+        raise ModelLoadError(f"Файл «{path.name}» не содержит нейросеть этого проекта.")
+    try:
+        model = ChurnMLP(**checkpoint["architecture"])
+        model.load_state_dict(checkpoint["state_dict"])
+    except Exception as exc:
+        raise ModelLoadError(f"Веса в файле «{path.name}» не подходят к архитектуре модели.") from exc
+    model.eval()
+    return model, checkpoint
