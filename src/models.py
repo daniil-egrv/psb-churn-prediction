@@ -235,3 +235,81 @@ def load_sklearn_model(path) -> tuple[object, dict]:
     if not hasattr(payload.get("model"), "predict_proba"):
         raise ModelLoadError(f"Модель в файле «{path.name}» не умеет считать вероятности.")
     return payload["model"], payload
+
+
+# ---------------------------------------------------------------------------
+# Единый интерфейс загруженной модели
+# ---------------------------------------------------------------------------
+
+import numpy as np  # noqa: E402
+
+
+class LoadedModel:
+    """
+    Обёртка, через которую приложение работает с любой моделью проекта
+    одинаково: нейросетью (.pt) или моделью scikit-learn (.joblib).
+    """
+
+    def __init__(self, model, kind: str, info: dict, path=None):
+        """
+        :param model: объект модели (ChurnMLP или модель scikit-learn)
+        :param kind: тип модели — "mlp" или "sklearn"
+        :param info: сведения из файла (порог, название, автор, параметры)
+        :param path: путь к файлу, из которого модель загружена
+        """
+        self.model = model
+        self.kind = kind
+        self.info = info
+        self.path = Path(path) if path else None
+        self.threshold = float(info.get("threshold", 0.5))
+        self.name = info.get("name") or (self.path.name if self.path else kind)
+
+    def predict_proba(self, x) -> np.ndarray:
+        """Возвращает вероятности ухода для матрицы признаков (после преобразователя)."""
+        x = np.asarray(x, dtype=np.float32)
+        if self.kind == "mlp":
+            return self.model.predict_proba(x).numpy().astype(float)
+        return self.model.predict_proba(x)[:, 1].astype(float)
+
+    def predict(self, x) -> np.ndarray:
+        """Возвращает решения 0/1 («останется» / «уйдёт») по порогу модели."""
+        return (self.predict_proba(x) >= self.threshold).astype(int)
+
+    def describe(self) -> str:
+        """Краткое описание модели для вывода в интерфейсе."""
+        kind_ru = "нейросеть MLP (PyTorch)" if self.kind == "mlp" else "градиентный бустинг (scikit-learn)"
+        lines = [f"Модель: {self.name}", f"Тип: {kind_ru}", f"Порог решения: {self.threshold:.2f}"]
+        if self.kind == "mlp":
+            arch = self.info.get("architecture", {})
+            lines.append(
+                f"Архитектура: вход {arch.get('input_dim')} → "
+                + " → ".join(str(h) for h in arch.get("hidden_sizes", [])) + " → 1"
+                + (f", Dropout {arch.get('dropout')}" if arch.get("dropout") else "")
+                + (", BatchNorm" if arch.get("batch_norm") else "")
+            )
+        extra = self.info.get("extra", {})
+        if "training_time_sec" in extra:
+            lines.append(f"Время обучения: {extra['training_time_sec']:.1f} с")
+        lines.append(f"Автор: {self.info.get('author', '—')}")
+        return "\n".join(lines)
+
+
+def load_model(path) -> LoadedModel:
+    """
+    Загружает модель проекта из файла .pt (нейросеть) или .joblib (scikit-learn).
+
+    :raises ModelLoadError: при неподдерживаемом расширении или повреждённом файле
+    """
+    if path is None or str(path).strip() == "":
+        raise ModelLoadError("Файл модели не выбран.")
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix in (".pt", ".pth"):
+        model, info = load_mlp(path)
+        return LoadedModel(model, "mlp", info, path)
+    if suffix == ".joblib":
+        model, info = load_sklearn_model(path)
+        return LoadedModel(model, "sklearn", info, path)
+    raise ModelLoadError(
+        f"Неподдерживаемый формат «{suffix or 'без расширения'}». Выберите файл .pt или .joblib."
+    )
