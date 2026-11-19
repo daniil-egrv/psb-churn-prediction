@@ -219,3 +219,34 @@ def plot_loss_curve(history: dict, title: str = "Изменение функци
     ax.legend()
     fig.tight_layout()
     return _save(fig, path)
+
+
+def plot_confusion_matrix(matrix, title: str = "Матрица ошибок", path=None):
+    """
+    Рисует матрицу ошибок 2×2 с количеством и долей клиентов в каждой ячейке.
+
+    Строки — истинный класс, столбцы — прогноз модели.
+    """
+    matrix = np.asarray(matrix)
+    fig, ax = plt.subplots(figsize=(5.2, 4.4))
+    image = ax.imshow(matrix, cmap="Blues")
+    labels = [CLASS_NAMES[0], CLASS_NAMES[1]]
+    ax.set_xticks([0, 1])
+    ax.set_xticklabels(labels)
+    ax.set_yticks([0, 1])
+    ax.set_yticklabels(labels)
+    ax.set_xlabel("Прогноз модели")
+    ax.set_ylabel("Истинный класс")
+    total = matrix.sum()
+    # Подписи ячеек: число клиентов и процент от выборки
+    names = [["Верно: остался (TN)", "Ложная тревога (FP)"],
+             ["Пропуск ухода (FN)", "Верно: ушёл (TP)"]]
+    for i in range(2):
+        for j in range(2):
+            color = "white" if matrix[i, j] > matrix.max() / 2 else "black"
+            ax.text(j, i, f"{names[i][j]}\n{matrix[i, j]} ({matrix[i, j] / total:.1%})",
+                    ha="center", va="center", color=color, fontsize=9)
+    fig.colorbar(image, ax=ax, label="Количество клиентов")
+    ax.set_title(title)
+    fig.tight_layout()
+    return _save(fig, path)
