@@ -6,6 +6,7 @@
 считаются потери и F1 на обучающей и проверочной выборках, замеряется время.
 """
 
+import copy
 import random
 import time
 
@@ -92,7 +93,10 @@ def compute_pos_weight(y: np.ndarray) -> float:
 def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
               learning_rate: float = DEFAULT_LEARNING_RATE,
               hidden_sizes=DEFAULT_HIDDEN_SIZES, seed: int = RANDOM_STATE,
-              batch_size: int = BATCH_SIZE, pos_weight: float | None = None, log=print):
+              batch_size: int = BATCH_SIZE, pos_weight: float | None = None,
+              dropout: float = 0.0, batch_norm: bool = False,
+              early_stopping_patience: int | None = None, monitor: str = "valid_loss",
+              log=print):
     """
     Обучает нейросеть MLP по эпохам.
 
@@ -102,23 +106,38 @@ def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
     :param hidden_sizes: размеры скрытых слоёв
     :param seed: зерно генератора случайных чисел
     :param pos_weight: вес класса «ушёл» в функции потерь (None — без веса,
-        "auto" — вычислить по обучающей выборке)
+        "auto" — отношение классов по обучающей выборке, "sqrt" — корень из него)
+    :param dropout: доля отключаемых нейронов в слоях Dropout (0 — без Dropout)
+    :param batch_norm: добавлять ли BatchNorm после линейных слоёв
+    :param early_stopping_patience: через сколько эпох без улучшения остановить
+        обучение (None — без ранней остановки)
+    :param monitor: метрика ранней остановки: "valid_loss" (меньше — лучше)
+        или "valid_f1" (больше — лучше)
     :param log: функция вывода сообщений о ходе обучения
-    :return: (модель, история по эпохам, время обучения в секундах)
+    :return: (модель, история по эпохам, время обучения в секундах);
+        в истории также записаны лучшая эпоха (best_epoch) и признак ранней остановки
     """
     set_seed(seed)
-    model = ChurnMLP(prepared["X_train"].shape[1], hidden_sizes)
+    model = ChurnMLP(prepared["X_train"].shape[1], hidden_sizes,
+                     dropout=dropout, batch_norm=batch_norm)
     loader = make_dataloader(prepared["X_train"], prepared["y_train"],
                              batch_size=batch_size, shuffle=True, seed=seed)
     # BCEWithLogitsLoss = сигмоида + бинарная кросс-энтропия (BCE) в одной функции;
     # pos_weight усиливает штраф за ошибки на ушедших клиентах
     if pos_weight == "auto":
         pos_weight = compute_pos_weight(prepared["y_train"])
+    elif pos_weight == "sqrt":
+        # Смягчённый вес: квадратный корень из отношения классов (≈ 2,3)
+        pos_weight = compute_pos_weight(prepared["y_train"]) ** 0.5
     weight_tensor = None if pos_weight is None else torch.tensor([float(pos_weight)])
     loss_fn = nn.BCEWithLogitsLoss(pos_weight=weight_tensor)
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
     history = {"epoch": [], "train_loss": [], "valid_loss": [],
                "train_f1": [], "valid_f1": [], "epoch_time": []}
+    # Состояние ранней остановки: лучшее значение метрики, эпоха и копия весов
+    lower_is_better = monitor.endswith("loss")
+    best_value = float("inf") if lower_is_better else float("-inf")
+    best_epoch, best_state, stale_epochs = 0, None, 0
     start = time.perf_counter()
     for epoch in range(1, epochs + 1):
         epoch_start = time.perf_counter()
@@ -132,7 +151,27 @@ def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
             history[key].append(value)
         log(f"Эпоха {epoch:3d}/{epochs}: потери {train_loss:.4f} / {valid_loss:.4f}, "
             f"F1 {train_f1:.4f} / {valid_f1:.4f} (обучение / проверка)")
+        # Запоминаем веса, если метрика на проверочной выборке улучшилась
+        current = history[monitor][-1]
+        improved = current < best_value if lower_is_better else current > best_value
+        if improved:
+            best_value, best_epoch, stale_epochs = current, epoch, 0
+            best_state = copy.deepcopy(model.state_dict())
+        else:
+            stale_epochs += 1
+        if early_stopping_patience is not None and stale_epochs >= early_stopping_patience:
+            log(f"Ранняя остановка на эпохе {epoch}: {early_stopping_patience} эпох без улучшения "
+                f"{monitor}, возвращаем веса эпохи {best_epoch}")
+            break
     training_time = time.perf_counter() - start
+    # При ранней остановке возвращаем лучшие веса, иначе оставляем веса последней эпохи
+    if early_stopping_patience is not None and best_state is not None:
+        model.load_state_dict(best_state)
+    else:
+        best_epoch = history["epoch"][-1]
+    history["best_epoch"] = best_epoch
+    history["stopped_early"] = len(history["epoch"]) < epochs
+    model.eval()
     return model, history, training_time
 
 
