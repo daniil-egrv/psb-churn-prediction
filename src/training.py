@@ -74,10 +74,25 @@ def evaluate_epoch(model, x: np.ndarray, y: np.ndarray, loss_fn,
     return loss, f1
 
 
+def compute_pos_weight(y: np.ndarray) -> float:
+    """
+    Вычисляет вес класса «ушёл» для функции потерь: отношение числа оставшихся
+    клиентов к числу ушедших (для BankChurners ≈ 5,2).
+
+    Взвешенная BCE: L = −[w · y · ln σ(z) + (1 − y) · ln(1 − σ(z))],
+    где w — вес положительного класса (pos_weight).
+    """
+    positives = float(np.sum(y == 1))
+    negatives = float(np.sum(y == 0))
+    if positives == 0:
+        return 1.0
+    return negatives / positives
+
+
 def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
               learning_rate: float = DEFAULT_LEARNING_RATE,
               hidden_sizes=DEFAULT_HIDDEN_SIZES, seed: int = RANDOM_STATE,
-              batch_size: int = BATCH_SIZE, log=print):
+              batch_size: int = BATCH_SIZE, pos_weight: float | None = None, log=print):
     """
     Обучает нейросеть MLP по эпохам.
 
@@ -86,6 +101,8 @@ def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
     :param learning_rate: скорость обучения оптимизатора Adam
     :param hidden_sizes: размеры скрытых слоёв
     :param seed: зерно генератора случайных чисел
+    :param pos_weight: вес класса «ушёл» в функции потерь (None — без веса,
+        "auto" — вычислить по обучающей выборке)
     :param log: функция вывода сообщений о ходе обучения
     :return: (модель, история по эпохам, время обучения в секундах)
     """
@@ -93,8 +110,12 @@ def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
     model = ChurnMLP(prepared["X_train"].shape[1], hidden_sizes)
     loader = make_dataloader(prepared["X_train"], prepared["y_train"],
                              batch_size=batch_size, shuffle=True, seed=seed)
-    # BCEWithLogitsLoss = сигмоида + бинарная кросс-энтропия (BCE) в одной функции
-    loss_fn = nn.BCEWithLogitsLoss()
+    # BCEWithLogitsLoss = сигмоида + бинарная кросс-энтропия (BCE) в одной функции;
+    # pos_weight усиливает штраф за ошибки на ушедших клиентах
+    if pos_weight == "auto":
+        pos_weight = compute_pos_weight(prepared["y_train"])
+    weight_tensor = None if pos_weight is None else torch.tensor([float(pos_weight)])
+    loss_fn = nn.BCEWithLogitsLoss(pos_weight=weight_tensor)
     optimizer = torch.optim.Adam(model.parameters(), lr=learning_rate)
     history = {"epoch": [], "train_loss": [], "valid_loss": [],
                "train_f1": [], "valid_f1": [], "epoch_time": []}
