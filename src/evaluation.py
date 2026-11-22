@@ -151,3 +151,53 @@ def find_best_threshold(y_true, y_prob, low: float = 0.05, high: float = 0.95,
     table["distance"] = (table["threshold"] - 0.5).abs()
     best = table.sort_values(["f1", "distance"], ascending=[False, True]).iloc[0]
     return float(best["threshold"]), float(best["f1"]), table.drop(columns="distance")
+
+
+# Файл сравнительной таблицы моделей
+COMPARISON_FILE = RESULTS_DIR / "comparison.csv"
+
+# Порядок и русские названия столбцов сравнительной таблицы
+COMPARISON_COLUMNS = {
+    "model": "Модель",
+    "f1": "F1 (ушёл)",
+    "recall": "Полнота (ушёл)",
+    "precision": "Точность (ушёл)",
+    "accuracy": "Accuracy",
+    "roc_auc": "ROC-AUC",
+    "threshold": "Порог",
+    "training_time_sec": "Время обучения, с",
+}
+
+
+def compare_models(entries, x_test, y_test, include_baseline: bool = True) -> pd.DataFrame:
+    """
+    Считает метрики нескольких моделей на тестовой выборке и сводит их в таблицу.
+
+    :param entries: список (название, объект LoadedModel)
+    :param x_test: матрица признаков тестовой выборки
+    :param y_test: истинные метки тестовой выборки
+    :param include_baseline: добавить строку базовой линии «все остаются»
+    :return: таблица с русскими названиями столбцов
+    """
+    rows = []
+    if include_baseline:
+        row = metrics_row("Базовая линия «все остаются»", evaluate_baseline(y_test))
+        row.update(threshold=DEFAULT_THRESHOLD, training_time_sec=0.0)
+        rows.append(row)
+    for name, loaded in entries:
+        probabilities = loaded.predict_proba(x_test)
+        metrics = compute_metrics(y_test, probabilities, loaded.threshold)
+        time_sec = loaded.info.get("extra", {}).get("training_time_sec", float("nan"))
+        row = metrics_row(name, metrics)
+        row.update(threshold=round(loaded.threshold, 2), training_time_sec=round(float(time_sec), 2))
+        rows.append(row)
+    table = pd.DataFrame(rows)[list(COMPARISON_COLUMNS)]
+    return table.rename(columns=COMPARISON_COLUMNS)
+
+
+def save_comparison(table: pd.DataFrame, path=COMPARISON_FILE) -> Path:
+    """Сохраняет сравнительную таблицу моделей в CSV (кодировка UTF-8 с BOM для Excel)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(path, index=False, encoding="utf-8-sig")
+    return path

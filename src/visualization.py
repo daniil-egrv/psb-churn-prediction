@@ -266,3 +266,35 @@ def plot_threshold_curve(table: pd.DataFrame, best_threshold: float, path=None):
     ax.legend()
     fig.tight_layout()
     return _save(fig, path)
+
+
+def plot_model_comparison(table: pd.DataFrame, path=None,
+                          metrics=("F1 (ушёл)", "Полнота (ушёл)", "Точность (ушёл)", "Accuracy", "ROC-AUC")):
+    """
+    Столбчатая диаграмма сравнения моделей по метрикам на тестовой выборке.
+
+    :param table: таблица из evaluation.compare_models (русские названия столбцов)
+    """
+    metrics = [m for m in metrics if m in table.columns]
+    n_models = len(table)
+    width = 0.8 / max(n_models, 1)
+    positions = np.arange(len(metrics))
+    fig, ax = plt.subplots(figsize=(11, 5))
+    palette = ["#8C8C8C", "#4C72B0", "#55A868", "#DD8452", "#C44E52", "#8172B3"]
+    for i, (_, row) in enumerate(table.iterrows()):
+        values = [row[m] for m in metrics]
+        bars = ax.bar(positions + i * width - 0.4 + width / 2, values, width,
+                      label=row["Модель"], color=palette[i % len(palette)])
+        # Подписываем значения над столбцами
+        for bar, value in zip(bars, values):
+            ax.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.01, f"{value:.2f}",
+                    ha="center", va="bottom", fontsize=7, rotation=90)
+    ax.set_xticks(positions)
+    ax.set_xticklabels(metrics)
+    ax.set_ylim(0, 1.15)
+    ax.set_ylabel("Значение метрики")
+    ax.set_title("Сравнение моделей на тестовой выборке")
+    ax.legend(fontsize=8, loc="upper center", bbox_to_anchor=(0.5, -0.1), ncol=2)
+    ax.grid(axis="y", alpha=0.3)
+    fig.tight_layout()
+    return _save(fig, path)
