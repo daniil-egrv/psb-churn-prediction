@@ -250,3 +250,19 @@ def plot_confusion_matrix(matrix, title: str = "Матрица ошибок", pa
     ax.set_title(title)
     fig.tight_layout()
     return _save(fig, path)
+
+
+def plot_threshold_curve(table: pd.DataFrame, best_threshold: float, path=None):
+    """График точности, полноты и F1 в зависимости от порога решения."""
+    fig, ax = plt.subplots(figsize=(7.5, 4.5))
+    ax.plot(table["threshold"], table["precision"], label="Точность (ушёл)")
+    ax.plot(table["threshold"], table["recall"], label="Полнота (ушёл)")
+    ax.plot(table["threshold"], table["f1"], label="F1 (ушёл)", linewidth=2.5)
+    ax.axvline(best_threshold, color="gray", linestyle="--", label=f"Выбранный порог {best_threshold:.2f}")
+    ax.set_xlabel("Порог решения")
+    ax.set_ylabel("Значение метрики")
+    ax.set_title("Подбор порога решения на проверочной выборке")
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    return _save(fig, path)

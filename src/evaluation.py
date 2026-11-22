@@ -129,3 +129,25 @@ def save_metrics(rows, path=METRICS_FILE) -> Path:
         new = merged.drop_duplicates(subset=keys, keep="last")
     new.to_csv(path, index=False, encoding="utf-8")
     return path
+
+
+def find_best_threshold(y_true, y_prob, low: float = 0.05, high: float = 0.95,
+                        step: float = 0.01) -> tuple[float, float, pd.DataFrame]:
+    """
+    Подбирает порог решения, при котором F1 по классу «ушёл» максимальна.
+
+    Порог подбирается ТОЛЬКО на проверочной выборке: тестовая выборка
+    остаётся независимой для итоговой оценки.
+
+    :return: (лучший порог, F1 при нём, таблица «порог — точность — полнота — F1»)
+    """
+    rows = []
+    for threshold in np.arange(low, high + step / 2, step):
+        metrics = compute_metrics(y_true, y_prob, float(threshold))
+        rows.append({"threshold": round(float(threshold), 2), "precision": metrics["precision"],
+                     "recall": metrics["recall"], "f1": metrics["f1"]})
+    table = pd.DataFrame(rows)
+    # При равных F1 берём порог, ближайший к 0.5 (более «нейтральный»)
+    table["distance"] = (table["threshold"] - 0.5).abs()
+    best = table.sort_values(["f1", "distance"], ascending=[False, True]).iloc[0]
+    return float(best["threshold"]), float(best["f1"]), table.drop(columns="distance")
