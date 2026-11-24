@@ -9,8 +9,11 @@
 from pathlib import Path
 
 import gradio as gr
+import pandas as pd
 
-from src.data import PROJECT_ROOT
+from src import data as data_module
+from src import preprocessing as prep
+from src.data import PROJECT_ROOT, DataLoadError
 from src.models import AUTHOR, THESIS_TOPIC
 
 # Папка, куда приложение сохраняет файлы пользователя (наборы, модели, прогнозы)
@@ -63,6 +66,95 @@ def output_path(file_name: str) -> Path:
     return OUTPUT_DIR / safe
 
 
+# ---------------------------------------------------------------------------
+# Вкладка «Данные»
+# ---------------------------------------------------------------------------
+
+# Сколько первых строк набора показывать в таблице просмотра
+PREVIEW_ROWS = 10
+
+
+def set_dataset(state: AppState, raw_df: pd.DataFrame, source: str) -> str:
+    """
+    Очищает загруженный набор, делит его на выборки и запоминает в состоянии.
+
+    Для стандартного набора BankChurners используются сохранённые индексы
+    разбиения (data/split_indices.json), для другого набора разбиение
+    выполняется заново с тем же random_state. Признаки преобразуются
+    сохранённым преобразователем preprocessor.joblib.
+
+    :return: текст сводки о наборе для вывода в интерфейсе
+    """
+    clean = data_module.prepare_dataset(raw_df)
+    split = None
+    if prep.SPLIT_FILE.exists():
+        saved = prep.load_split_indices()
+        # Сохранённое разбиение подходит, только если число строк совпадает
+        if sum(len(v) for v in saved.values()) == len(clean):
+            split = saved
+    if split is None:
+        split = prep.split_dataset(clean)
+    preprocessor = prep.load_preprocessor() if prep.PREPROCESSOR_FILE.exists() else None
+    state.raw_df, state.clean_df, state.source = raw_df, clean, source
+    state.prepared = prep.prepare_data(clean, split=split, preprocessor=preprocessor)
+    churn = clean[data_module.TARGET_COLUMN].mean()
+    sizes = ", ".join(f"{name} — {len(idx)}" for name, idx in
+                      zip(("обучение", "проверка", "тест"), (split["train"], split["valid"], split["test"])))
+    return (f"**Набор загружен.** Источник: {source}.\n\n"
+            f"Строк: {len(raw_df)}, столбцов: {raw_df.shape[1]}. Доля ушедших клиентов: {churn:.1%}.\n\n"
+            f"Выборки (60/20/20): {sizes}.")
+
+
+def _load_and_show(state: AppState, loader, *args):
+    """Общая логика кнопок загрузки: загрузить, проверить и показать первые строки."""
+    try:
+        raw_df, source = loader(*args)
+        summary = set_dataset(state, raw_df, source)
+    except DataLoadError as exc:
+        # Ошибку показываем всплывающим сообщением и в поле статуса
+        gr.Warning(str(exc))
+        return state, f"**Ошибка:** {exc}", gr.update()
+    return state, summary, raw_df.head(PREVIEW_ROWS)
+
+
+def on_load_url(url: str, state: AppState):
+    """Кнопка «Загрузить по ссылке»."""
+    return _load_and_show(state, lambda u: (data_module.load_from_url(u), f"ссылка {u.strip()}"), url)
+
+
+def on_load_local(state: AppState):
+    """Кнопка «Загрузить локальную копию»."""
+    return _load_and_show(state, lambda: (data_module.load_local(), "локальный файл data/BankChurners.csv"))
+
+
+def on_upload_csv(file, state: AppState):
+    """Загрузка своего CSV-файла с диска."""
+    def loader(f):
+        if f is None:
+            raise DataLoadError("Файл не выбран.")
+        path = Path(f if isinstance(f, str) else f.name)
+        return data_module.load_user_csv(path), f"файл {path.name}"
+    return _load_and_show(state, loader, file)
+
+
+def build_data_tab(state: gr.State):
+    """Вкладка «Данные»: загрузка по ссылке, из файла, просмотр."""
+    with gr.Tab("Данные"):
+        gr.Markdown("### Загрузка набора данных о держателях кредитных карт")
+        with gr.Row():
+            url_box = gr.Textbox(value=data_module.DATA_URL, label="Прямая ссылка на CSV-файл", scale=4)
+            url_button = gr.Button("Загрузить по ссылке", variant="primary", scale=1)
+        with gr.Row():
+            local_button = gr.Button("Загрузить локальную копию (data/BankChurners.csv)")
+            upload = gr.File(label="Или загрузите свой CSV-файл", file_types=[".csv"], type="filepath")
+        status = gr.Markdown("Набор данных ещё не загружен.")
+        preview = gr.Dataframe(label=f"Первые {PREVIEW_ROWS} строк набора", interactive=False, wrap=True)
+        url_button.click(on_load_url, [url_box, state], [state, status, preview])
+        local_button.click(on_load_local, [state], [state, status, preview])
+        upload.upload(on_upload_csv, [upload, state], [state, status, preview])
+    return status
+
+
 def build_interface() -> gr.Blocks:
     """Собирает интерфейс приложения из вкладок."""
     with gr.Blocks(title=APP_TITLE) as demo:
@@ -71,7 +163,7 @@ def build_interface() -> gr.Blocks:
                     "Прототип для процесса удержания держателей кредитных карт "
                     "розничного бизнеса ПАО «Банк ПСБ». Данные — открытый учебный набор BankChurners.")
         with gr.Tabs():
-            pass
+            build_data_tab(state)
         gr.Markdown(f"---\nАвтор: {AUTHOR}. Тема ВКР: «{THESIS_TOPIC}».")
     return demo
 
