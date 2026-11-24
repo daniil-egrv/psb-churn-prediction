@@ -137,6 +137,24 @@ def on_upload_csv(file, state: AppState):
     return _load_and_show(state, loader, file)
 
 
+def on_save_dataset(kind: str, file_name: str, state: AppState):
+    """
+    Кнопка «Сохранить набор»: записывает исходный или очищенный набор в CSV.
+
+    :return: путь к файлу (для скачивания) и сообщение о результате
+    """
+    state.require_data()
+    df = state.clean_df if kind.startswith("Очищенный") else state.raw_df
+    name = (file_name or "").strip() or "dataset.csv"
+    if not name.lower().endswith(".csv"):
+        name += ".csv"
+    try:
+        path = data_module.save_dataset(df, output_path(name))
+    except DataLoadError as exc:
+        raise gr.Error(str(exc)) from exc
+    return str(path), f"Набор сохранён в файл **{path.name}** ({len(df)} строк). Скачайте его по ссылке ниже."
+
+
 def build_data_tab(state: gr.State):
     """Вкладка «Данные»: загрузка по ссылке, из файла, просмотр."""
     with gr.Tab("Данные"):
@@ -152,6 +170,16 @@ def build_data_tab(state: gr.State):
         url_button.click(on_load_url, [url_box, state], [state, status, preview])
         local_button.click(on_load_local, [state], [state, status, preview])
         upload.upload(on_upload_csv, [upload, state], [state, status, preview])
+        gr.Markdown("### Сохранение набора в файл")
+        with gr.Row():
+            save_kind = gr.Radio(["Исходный набор", "Очищенный набор (без служебных столбцов, отток 0/1)"],
+                                 value="Очищенный набор (без служебных столбцов, отток 0/1)",
+                                 label="Что сохранить", scale=3)
+            save_name = gr.Textbox(value="BankChurners_clean.csv", label="Имя файла", scale=2)
+            save_button = gr.Button("Сохранить набор", scale=1)
+        save_status = gr.Markdown()
+        save_file = gr.File(label="Сохранённый файл", interactive=False)
+        save_button.click(on_save_dataset, [save_kind, save_name, state], [save_file, save_status])
     return status
 
 
