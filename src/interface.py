@@ -318,6 +318,77 @@ def build_training_tab(state: gr.State):
         model_kind.change(on_kind_change, [model_kind], [epochs, learning_rate, improved])
 
 
+# ---------------------------------------------------------------------------
+# Вкладка «Модель»
+# ---------------------------------------------------------------------------
+
+# Готовые модели из репозитория, которые можно выбрать без загрузки файла
+BUILTIN_MODELS = {
+    "model1.pt — первичная нейросеть": PROJECT_ROOT / "model1.pt",
+    "model2.pt — улучшенная нейросеть": PROJECT_ROOT / "model2.pt",
+    "model3.joblib — градиентный бустинг": PROJECT_ROOT / "model3.joblib",
+}
+
+# Число признаков после преобразователя: модель должна ожидать столько же входов
+EXPECTED_INPUTS = len(prep.NUMERIC_FEATURES) + sum(len(v) for v in prep.CATEGORY_VALUES.values())
+
+
+def activate_model(state: AppState, path) -> str:
+    """
+    Загружает модель из файла, проверяет число входов и делает её текущей.
+
+    :return: описание модели для вывода
+    :raises gr.Error: если файл не подходит
+    """
+    try:
+        loaded = models.load_model(path)
+    except models.ModelLoadError as exc:
+        raise gr.Error(str(exc)) from exc
+    n_inputs = (loaded.info.get("architecture", {}).get("input_dim") if loaded.kind == "mlp"
+                else getattr(loaded.model, "n_features_in_", None))
+    if n_inputs is not None and n_inputs != EXPECTED_INPUTS:
+        raise gr.Error(f"Модель ожидает {n_inputs} признаков, а сервис готовит {EXPECTED_INPUTS}. "
+                       "Файл обучен на другом наборе признаков.")
+    state.model = loaded
+    return loaded.describe()
+
+
+def on_load_model_file(file, state: AppState):
+    """Загрузка модели из файла пользователя (.pt или .joblib)."""
+    if file is None:
+        raise gr.Error("Файл модели не выбран.")
+    path = Path(file if isinstance(file, str) else file.name)
+    description = activate_model(state, path)
+    gr.Info("Модель загружена")
+    return state, description
+
+
+def on_load_builtin(choice: str, state: AppState):
+    """Загрузка одной из готовых моделей репозитория."""
+    if choice not in BUILTIN_MODELS:
+        raise gr.Error("Выберите модель из списка.")
+    description = activate_model(state, BUILTIN_MODELS[choice])
+    gr.Info("Модель загружена")
+    return state, description
+
+
+def build_model_tab(state: gr.State):
+    """Вкладка «Модель»: загрузка обученной модели из файла."""
+    with gr.Tab("Модель"):
+        gr.Markdown("### Загрузка обученной модели")
+        with gr.Row():
+            builtin = gr.Dropdown(list(BUILTIN_MODELS), value=list(BUILTIN_MODELS)[1],
+                                  label="Готовая модель из репозитория", scale=3)
+            builtin_button = gr.Button("Загрузить выбранную", variant="primary", scale=1)
+        model_file = gr.File(label="Или загрузите свой файл модели (.pt или .joblib)",
+                             file_types=[".pt", ".joblib"], type="filepath")
+        description = gr.Textbox(label="Текущая модель", lines=7, interactive=False,
+                                 value="Модель не загружена.")
+        builtin_button.click(on_load_builtin, [builtin, state], [state, description])
+        model_file.upload(on_load_model_file, [model_file, state], [state, description])
+    return description
+
+
 def build_interface() -> gr.Blocks:
     """Собирает интерфейс приложения из вкладок."""
     with gr.Blocks(title=APP_TITLE) as demo:
@@ -328,6 +399,7 @@ def build_interface() -> gr.Blocks:
         with gr.Tabs():
             build_data_tab(state)
             build_training_tab(state)
+            build_model_tab(state)
         gr.Markdown(f"---\nАвтор: {AUTHOR}. Тема ВКР: «{THESIS_TOPIC}».")
     return demo
 
