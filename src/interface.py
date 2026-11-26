@@ -12,7 +12,11 @@ import gradio as gr
 import pandas as pd
 
 from src import data as data_module
+from src import evaluation as ev
+from src import models
 from src import preprocessing as prep
+from src import training
+from src import visualization as viz
 from src.data import PROJECT_ROOT, DataLoadError
 from src.models import AUTHOR, THESIS_TOPIC
 
@@ -183,6 +187,113 @@ def build_data_tab(state: gr.State):
     return status
 
 
+# ---------------------------------------------------------------------------
+# Вкладка «Обучение»
+# ---------------------------------------------------------------------------
+
+# Варианты моделей в выпадающем списке
+MODEL_MLP = "Нейросеть MLP (PyTorch)"
+MODEL_GB = "Градиентный бустинг (scikit-learn)"
+
+# Ограничения параметров обучения (защита от случайного ввода огромных значений)
+MAX_EPOCHS = 500
+MIN_LEARNING_RATE, MAX_LEARNING_RATE = 1e-5, 1.0
+
+
+def check_training_params(epochs, learning_rate) -> tuple[int, float]:
+    """
+    Проверяет число эпох и скорость обучения, введённые пользователем.
+
+    :raises gr.Error: с понятным сообщением на русском
+    """
+    try:
+        epochs = int(epochs)
+        learning_rate = float(learning_rate)
+    except (TypeError, ValueError) as exc:
+        raise gr.Error("Число эпох и скорость обучения должны быть числами.") from exc
+    if not 1 <= epochs <= MAX_EPOCHS:
+        raise gr.Error(f"Число эпох должно быть от 1 до {MAX_EPOCHS}.")
+    if not MIN_LEARNING_RATE <= learning_rate <= MAX_LEARNING_RATE:
+        raise gr.Error(f"Скорость обучения должна быть от {MIN_LEARNING_RATE} до {MAX_LEARNING_RATE}.")
+    return epochs, learning_rate
+
+
+def on_train(model_kind: str, epochs, learning_rate, improved: bool, state: AppState,
+             progress=gr.Progress()):
+    """
+    Кнопка «Обучить»: обучает выбранную модель на загруженном наборе.
+
+    :return: состояние, журнал обучения, график потерь, таблица метрик на проверочной выборке
+    """
+    state.require_data()
+    epochs, learning_rate = check_training_params(epochs, learning_rate)
+    prepared = state.prepared
+    log_lines = []
+    progress(0, desc="Обучение модели…")
+    if model_kind == MODEL_MLP:
+        params = dict(epochs=epochs, learning_rate=learning_rate)
+        if improved:
+            # Параметры улучшенной нейросети (как у model2.pt)
+            params.update(hidden_sizes=(128, 64), dropout=0.3, batch_norm=True, pos_weight="sqrt",
+                          early_stopping_patience=20, monitor="valid_f1")
+        net, history, train_time = training.train_mlp(prepared, log=log_lines.append, **params)
+        threshold = 0.5
+        if improved:
+            valid_proba = net.predict_proba(prepared["X_valid"]).numpy()
+            threshold, _, _ = ev.find_best_threshold(prepared["y_valid"], valid_proba)
+            log_lines.append(f"Подобран порог решения по F1 на проверочной выборке: {threshold:.2f}")
+        info = {"name": f"Нейросеть, обучена в приложении ({'улучшенная' if improved else 'первичная'})",
+                "architecture": net.config, "threshold": threshold, "author": AUTHOR,
+                "extra": {"training_time_sec": train_time, **{k: v for k, v in params.items()}}}
+        state.model = models.LoadedModel(net, "mlp", info)
+    else:
+        booster, train_time = training.train_gradient_boosting(
+            prepared, max_iter=epochs, learning_rate=learning_rate, log=log_lines.append)
+        history = training.gradient_boosting_history(booster, prepared)
+        info = {"name": "Градиентный бустинг, обучен в приложении", "threshold": 0.5, "author": AUTHOR,
+                "extra": {"training_time_sec": train_time, "max_iter": epochs, "learning_rate": learning_rate}}
+        state.model = models.LoadedModel(booster, "sklearn", info)
+    state.last_history = history
+    progress(1, desc="Готово")
+    log_lines.append(f"Время обучения: {train_time:.1f} с")
+    x_label = "Эпоха" if model_kind == MODEL_MLP else "Итерация (число деревьев)"
+    figure = viz.plot_loss_curve(history, title=f"Изменение функции потерь ({x_label.lower()})")
+    metrics = ev.compute_metrics(prepared["y_valid"], state.model.predict_proba(prepared["X_valid"]),
+                                 state.model.threshold)
+    table = pd.DataFrame({"Метрика": [ev.METRIC_NAMES_RU[k] for k in metrics],
+                          "Проверочная выборка": [round(v, 4) for v in metrics.values()]})
+    return state, "\n".join(log_lines), figure, table
+
+
+def build_training_tab(state: gr.State):
+    """Вкладка «Обучение»: выбор модели, параметры, график потерь."""
+    with gr.Tab("Обучение"):
+        gr.Markdown("### Обучение модели на загруженном наборе")
+        with gr.Row():
+            model_kind = gr.Radio([MODEL_MLP, MODEL_GB], value=MODEL_MLP, label="Модель")
+            improved = gr.Checkbox(value=True, label="Улучшенная нейросеть: слои 128-64, Dropout, "
+                                                    "BatchNorm, вес класса, ранняя остановка, подбор порога")
+        with gr.Row():
+            epochs = gr.Slider(1, MAX_EPOCHS, value=150, step=1,
+                               label="Число эпох (для бустинга — число деревьев)")
+            learning_rate = gr.Number(value=0.001, label="Скорость обучения", minimum=MIN_LEARNING_RATE)
+        train_button = gr.Button("Обучить", variant="primary")
+        with gr.Row():
+            log_box = gr.Textbox(label="Журнал обучения", lines=12, max_lines=12, autoscroll=True)
+            loss_plot = gr.Plot(label="График потерь")
+        metrics_table = gr.Dataframe(label="Метрики на проверочной выборке", interactive=False)
+        train_button.click(on_train, [model_kind, epochs, learning_rate, improved, state],
+                           [state, log_box, loss_plot, metrics_table])
+
+        # При выборе бустинга подставляем подходящие значения параметров
+        def on_kind_change(kind):
+            if kind == MODEL_GB:
+                return gr.update(value=300), gr.update(value=0.1), gr.update(interactive=False)
+            return gr.update(value=150), gr.update(value=0.001), gr.update(interactive=True)
+
+        model_kind.change(on_kind_change, [model_kind], [epochs, learning_rate, improved])
+
+
 def build_interface() -> gr.Blocks:
     """Собирает интерфейс приложения из вкладок."""
     with gr.Blocks(title=APP_TITLE) as demo:
@@ -192,6 +303,7 @@ def build_interface() -> gr.Blocks:
                     "розничного бизнеса ПАО «Банк ПСБ». Данные — открытый учебный набор BankChurners.")
         with gr.Tabs():
             build_data_tab(state)
+            build_training_tab(state)
         gr.Markdown(f"---\nАвтор: {AUTHOR}. Тема ВКР: «{THESIS_TOPIC}».")
     return demo
 

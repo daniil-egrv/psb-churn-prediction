@@ -191,3 +191,32 @@ def train_gradient_boosting(prepared: dict, seed: int = RANDOM_STATE,
     training_time = time.perf_counter() - start
     log(f"Градиентный бустинг обучен за {training_time:.1f} с ({max_iter} деревьев)")
     return model, training_time
+
+
+def gradient_boosting_history(model, prepared: dict, step: int = 1) -> dict:
+    """
+    Строит историю обучения градиентного бустинга по итерациям (числу деревьев):
+    логистические потери и F1 на обучающей и проверочной выборках.
+
+    Использует staged_predict_proba — прогнозы после добавления каждого дерева.
+    Формат совпадает с историей нейросети, поэтому подходят те же графики.
+    """
+    from sklearn.metrics import log_loss
+
+    history = {"epoch": [], "train_loss": [], "valid_loss": [], "train_f1": [], "valid_f1": []}
+    stages = {}
+    for name in ("train", "valid"):
+        x, y = prepared[f"X_{name}"], prepared[f"y_{name}"]
+        for i, proba in enumerate(model.staged_predict_proba(x), start=1):
+            if i % step == 0:
+                stages.setdefault(i, {})[name] = (
+                    log_loss(y, proba[:, 1], labels=[0, 1]),
+                    compute_metrics(y, proba[:, 1])["f1"],
+                )
+    for iteration in sorted(stages):
+        history["epoch"].append(iteration)
+        history["train_loss"].append(stages[iteration]["train"][0])
+        history["valid_loss"].append(stages[iteration]["valid"][0])
+        history["train_f1"].append(stages[iteration]["train"][1])
+        history["valid_f1"].append(stages[iteration]["valid"][1])
+    return history
