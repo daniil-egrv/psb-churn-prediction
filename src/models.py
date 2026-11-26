@@ -313,3 +313,20 @@ def load_model(path) -> LoadedModel:
     raise ModelLoadError(
         f"Неподдерживаемый формат «{suffix or 'без расширения'}». Выберите файл .pt или .joblib."
     )
+
+
+def save_loaded_model(loaded: LoadedModel, path, feature_names=None) -> Path:
+    """
+    Сохраняет модель из обёртки LoadedModel в файл подходящего формата:
+    нейросеть — в .pt, модель scikit-learn — в .joblib.
+
+    :raises ModelLoadError: если расширение файла не подходит к типу модели
+    """
+    path = Path(path)
+    expected = ".pt" if loaded.kind == "mlp" else ".joblib"
+    if path.suffix.lower() != expected:
+        raise ModelLoadError(f"Модель этого типа сохраняется в файл с расширением {expected}.")
+    extra = loaded.info.get("extra", {})
+    if loaded.kind == "mlp":
+        return save_mlp(loaded.model, path, loaded.threshold, loaded.name, feature_names, extra)
+    return save_sklearn_model(loaded.model, path, loaded.threshold, loaded.name, feature_names, extra)

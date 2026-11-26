@@ -265,6 +265,22 @@ def on_train(model_kind: str, epochs, learning_rate, improved: bool, state: AppS
     return state, "\n".join(log_lines), figure, table
 
 
+def on_save_model(file_name: str, state: AppState):
+    """Кнопка «Сохранить модель в файл»: записывает текущую модель в outputs/."""
+    state.require_model()
+    extension = ".pt" if state.model.kind == "mlp" else ".joblib"
+    name = (file_name or "").strip() or "model"
+    # Если пользователь не указал расширение, добавляем подходящее
+    if not name.lower().endswith(extension):
+        name = Path(name).stem + extension
+    feature_names = state.prepared["feature_names"] if state.prepared else None
+    try:
+        path = models.save_loaded_model(state.model, output_path(name), feature_names)
+    except (models.ModelLoadError, OSError) as exc:
+        raise gr.Error(f"Не удалось сохранить модель: {exc}") from exc
+    return str(path), f"Модель сохранена в файл **{path.name}**. Скачайте его по ссылке ниже."
+
+
 def build_training_tab(state: gr.State):
     """Вкладка «Обучение»: выбор модели, параметры, график потерь."""
     with gr.Tab("Обучение"):
@@ -284,6 +300,14 @@ def build_training_tab(state: gr.State):
         metrics_table = gr.Dataframe(label="Метрики на проверочной выборке", interactive=False)
         train_button.click(on_train, [model_kind, epochs, learning_rate, improved, state],
                            [state, log_box, loss_plot, metrics_table])
+        gr.Markdown("### Сохранение обученной модели")
+        with gr.Row():
+            model_name = gr.Textbox(value="my_model", label="Имя файла (.pt для нейросети, .joblib для бустинга)",
+                                    scale=3)
+            save_button = gr.Button("Сохранить модель в файл", scale=1)
+        save_status = gr.Markdown()
+        save_file = gr.File(label="Файл модели", interactive=False)
+        save_button.click(on_save_model, [model_name, state], [save_file, save_status])
 
         # При выборе бустинга подставляем подходящие значения параметров
         def on_kind_change(kind):
