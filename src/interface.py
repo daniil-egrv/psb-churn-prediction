@@ -389,6 +389,105 @@ def build_model_tab(state: gr.State):
     return description
 
 
+# ---------------------------------------------------------------------------
+# Вкладка «Прогноз»: один клиент
+# ---------------------------------------------------------------------------
+
+# Значения по умолчанию в форме клиента (типичный клиент из набора)
+DEFAULT_CLIENT = {
+    "Customer_Age": 46, "Dependent_count": 2, "Total_Relationship_Count": 4,
+    "Months_Inactive_12_mon": 2, "Contacts_Count_12_mon": 2, "Credit_Limit": 4549,
+    "Total_Revolving_Bal": 1276, "Total_Amt_Chng_Q4_Q1": 0.736, "Total_Trans_Amt": 3899,
+    "Total_Trans_Ct": 67, "Total_Ct_Chng_Q4_Q1": 0.702, "Avg_Utilization_Ratio": 0.176,
+    "Gender": "F", "Education_Level": "Graduate", "Marital_Status": "Married",
+    "Income_Category": "Less than $40K", "Card_Category": "Blue",
+}
+
+# Русские подписи значений категориальных признаков в выпадающих списках
+CATEGORY_LABELS_RU = {
+    "F": "женский", "M": "мужской",
+    "Uneducated": "без образования", "High School": "среднее", "College": "колледж",
+    "Graduate": "высшее", "Post-Graduate": "магистратура", "Doctorate": "учёная степень",
+    "Single": "холост / не замужем", "Married": "в браке", "Divorced": "в разводе",
+    "Less than $40K": "менее $40 тыс.", "$40K - $60K": "$40–60 тыс.", "$60K - $80K": "$60–80 тыс.",
+    "$80K - $120K": "$80–120 тыс.", "$120K +": "более $120 тыс.",
+    "Blue": "Blue", "Silver": "Silver", "Gold": "Gold", "Platinum": "Platinum",
+    "Unknown": "нет сведений",
+}
+
+
+def current_preprocessor(state: AppState):
+    """Возвращает преобразователь признаков: из загруженного набора или из файла."""
+    if state.prepared is not None:
+        return state.prepared["preprocessor"]
+    try:
+        return prep.load_preprocessor()
+    except DataLoadError as exc:
+        raise gr.Error(str(exc)) from exc
+
+
+def predict_table(state: AppState, clients: pd.DataFrame) -> pd.DataFrame:
+    """
+    Прогноз для таблицы клиентов: проверка данных, преобразование, вероятности.
+
+    :return: таблица с вероятностью ухода и решением для каждого клиента
+    :raises gr.Error: при ошибках во входных данных
+    """
+    state.require_model()
+    try:
+        checked = prep.validate_client_data(clients)
+    except DataLoadError as exc:
+        raise gr.Error(str(exc)) from exc
+    features = prep.transform_features(current_preprocessor(state), checked)
+    probabilities = state.model.predict_proba(features)
+    decisions = probabilities >= state.model.threshold
+    result = clients.copy()
+    result["Вероятность ухода"] = probabilities.round(4)
+    result["Решение"] = ["уйдёт" if d else "останется" for d in decisions]
+    return result
+
+
+def on_predict_one(state: AppState, *values):
+    """Кнопка «Рассчитать прогноз» для одного клиента из формы."""
+    client = pd.DataFrame([dict(zip(prep.MODEL_FEATURES, values))])
+    result = predict_table(state, client)
+    probability = float(result["Вероятность ухода"].iloc[0])
+    decision = result["Решение"].iloc[0]
+    verdict = ("**Клиент, вероятно, уйдёт** — рекомендуется предложение по удержанию."
+               if decision == "уйдёт" else "**Клиент, вероятно, останется.**")
+    text = (f"### Вероятность ухода: {probability:.1%}\n\n{verdict}\n\n"
+            f"Модель: {state.model.name}; порог решения: {state.model.threshold:.2f}.")
+    return {"уйдёт": probability, "останется": 1 - probability}, text
+
+
+def build_single_prediction(state: gr.State):
+    """Форма ввода данных одного клиента и вывод прогноза."""
+    gr.Markdown("### Прогноз для одного клиента")
+    inputs = []
+    with gr.Row():
+        with gr.Column():
+            gr.Markdown("**Числовые признаки**")
+            for col in prep.NUMERIC_FEATURES:
+                # Числовые поля — текстовые, чтобы сервис сам проверял ввод
+                # и сообщал об ошибке на русском (например, буквы вместо числа)
+                inputs.append(gr.Textbox(value=str(DEFAULT_CLIENT[col]), label=viz.ru(col), max_lines=1))
+        with gr.Column():
+            gr.Markdown("**Категориальные признаки**")
+            for col in prep.CATEGORICAL_FEATURES:
+                choices = [(CATEGORY_LABELS_RU.get(v, v), v) for v in prep.CATEGORY_VALUES[col]]
+                inputs.append(gr.Dropdown(choices, value=DEFAULT_CLIENT[col], label=viz.ru(col)))
+            predict_button = gr.Button("Рассчитать прогноз", variant="primary")
+            probability = gr.Label(label="Вероятность", num_top_classes=2)
+            verdict = gr.Markdown()
+    predict_button.click(on_predict_one, [state, *inputs], [probability, verdict])
+
+
+def build_prediction_tab(state: gr.State):
+    """Вкладка «Прогноз»."""
+    with gr.Tab("Прогноз"):
+        build_single_prediction(state)
+
+
 def build_interface() -> gr.Blocks:
     """Собирает интерфейс приложения из вкладок."""
     with gr.Blocks(title=APP_TITLE) as demo:
@@ -400,6 +499,7 @@ def build_interface() -> gr.Blocks:
             build_data_tab(state)
             build_training_tab(state)
             build_model_tab(state)
+            build_prediction_tab(state)
         gr.Markdown(f"---\nАвтор: {AUTHOR}. Тема ВКР: «{THESIS_TOPIC}».")
     return demo
 
