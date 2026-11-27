@@ -482,10 +482,49 @@ def build_single_prediction(state: gr.State):
     predict_button.click(on_predict_one, [state, *inputs], [probability, verdict])
 
 
+def on_predict_csv(file, state: AppState):
+    """
+    Прогноз по CSV-файлу со списком клиентов.
+
+    :return: таблица результата (первые строки), путь к файлу с полным результатом, сводка
+    """
+    if file is None:
+        raise gr.Error("Файл со списком клиентов не выбран.")
+    path = Path(file if isinstance(file, str) else file.name)
+    try:
+        clients = data_module.load_user_csv(path)
+    except DataLoadError as exc:
+        raise gr.Error(str(exc)) from exc
+    result = predict_table(state, clients)
+    # Сохраняем полный результат в CSV (UTF-8 с BOM, чтобы файл корректно открывался в Excel)
+    out_path = output_path(f"{path.stem}_прогноз.csv")
+    result.to_csv(out_path, index=False, encoding="utf-8-sig")
+    leaving = int((result["Решение"] == "уйдёт").sum())
+    summary = (f"Обработано клиентов: **{len(result)}**. Прогноз «уйдёт»: **{leaving}** "
+               f"({leaving / len(result):.1%}). Полный результат сохранён в файл **{out_path.name}**.")
+    shown = result[["Вероятность ухода", "Решение"] + [c for c in result.columns
+                                                         if c not in ("Вероятность ухода", "Решение")]]
+    return shown.head(50), str(out_path), summary
+
+
+def build_batch_prediction(state: gr.State):
+    """Прогноз по CSV-файлу со списком клиентов и сохранение результата."""
+    gr.Markdown("### Прогноз по списку клиентов из CSV-файла\n"
+                "Файл должен содержать столбцы признаков набора BankChurners "
+                "(лишние столбцы, например CLIENTNUM, сохраняются в результате без изменений).")
+    csv_file = gr.File(label="CSV-файл со списком клиентов", file_types=[".csv"], type="filepath")
+    batch_button = gr.Button("Рассчитать прогноз по файлу", variant="primary")
+    batch_summary = gr.Markdown()
+    batch_table = gr.Dataframe(label="Результат (первые 50 строк)", interactive=False, wrap=True)
+    batch_file = gr.File(label="Скачать результат прогноза (CSV)", interactive=False)
+    batch_button.click(on_predict_csv, [csv_file, state], [batch_table, batch_file, batch_summary])
+
+
 def build_prediction_tab(state: gr.State):
-    """Вкладка «Прогноз»."""
+    """Вкладка «Прогноз»: один клиент и список клиентов из файла."""
     with gr.Tab("Прогноз"):
         build_single_prediction(state)
+        build_batch_prediction(state)
 
 
 def build_interface() -> gr.Blocks:
