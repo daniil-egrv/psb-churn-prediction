@@ -527,6 +527,86 @@ def build_prediction_tab(state: gr.State):
         build_batch_prediction(state)
 
 
+# ---------------------------------------------------------------------------
+# Вкладка «Сравнение»
+# ---------------------------------------------------------------------------
+
+
+def on_compare(builtin_choices, uploaded_files, include_current: bool, state: AppState):
+    """
+    Кнопка «Сравнить модели»: метрики выбранных моделей на тестовой выборке.
+
+    Если набор не загружен, используется локальная копия BankChurners и
+    сохранённое разбиение на выборки.
+
+    :return: таблица метрик, диаграмма, путь к CSV-файлу, сводка
+    """
+    if state.prepared is None:
+        try:
+            set_dataset(state, data_module.load_local(), "локальный файл data/BankChurners.csv")
+        except DataLoadError as exc:
+            raise gr.Error(str(exc)) from exc
+    entries = []
+    for choice in builtin_choices or []:
+        entries.append((choice, models.load_model(BUILTIN_MODELS[choice])))
+    for file in uploaded_files or []:
+        path = Path(file if isinstance(file, str) else file.name)
+        try:
+            entries.append((path.name, models.load_model(path)))
+        except models.ModelLoadError as exc:
+            raise gr.Error(str(exc)) from exc
+    if include_current and state.model is not None:
+        entries.append((f"Текущая: {state.model.name}", state.model))
+    if not entries:
+        raise gr.Error("Выберите хотя бы одну модель для сравнения.")
+    prepared = state.prepared
+    table = ev.compare_models(entries, prepared["X_test"], prepared["y_test"])
+    figure = viz.plot_model_comparison(table)
+    path = ev.save_comparison(table, output_path("сравнение_моделей.csv"))
+    best = table.iloc[1:].sort_values("F1 (ушёл)", ascending=False).iloc[0]
+    summary = (f"Сравнение выполнено на тестовой выборке ({len(prepared['y_test'])} клиентов). "
+               f"Лучшая модель по F1: **{best['Модель']}** (F1 = {best['F1 (ушёл)']:.3f}). "
+               f"Таблица сохранена в файл **{path.name}**.")
+    return table, figure, str(path), summary
+
+
+def build_comparison_tab(state: gr.State):
+    """Вкладка «Сравнение»: метрики нескольких моделей, таблица и диаграмма."""
+    with gr.Tab("Сравнение"):
+        gr.Markdown("### Сравнение моделей на тестовой выборке")
+        builtin = gr.CheckboxGroup(list(BUILTIN_MODELS), value=list(BUILTIN_MODELS),
+                                   label="Модели из репозитория")
+        uploaded = gr.File(label="Дополнительные файлы моделей (.pt, .joblib)", file_count="multiple",
+                           file_types=[".pt", ".joblib"], type="filepath")
+        include_current = gr.Checkbox(value=False, label="Добавить текущую модель (обученную или загруженную)")
+        compare_button = gr.Button("Сравнить модели", variant="primary")
+        summary = gr.Markdown()
+        table = gr.Dataframe(label="Метрики на тестовой выборке", interactive=False, wrap=True)
+        plot = gr.Plot(label="Диаграмма сравнения")
+        file = gr.File(label="Скачать таблицу сравнения (CSV)", interactive=False)
+        compare_button.click(on_compare, [builtin, uploaded, include_current, state],
+                             [table, plot, file, summary])
+
+
+def build_help_tab():
+    """Вкладка «О сервисе»: краткая справка и сведения об авторе."""
+    with gr.Tab("О сервисе"):
+        gr.Markdown(f"""
+### Порядок работы
+1. **Данные** — загрузите набор по ссылке, локальную копию или свой CSV-файл.
+2. **Обучение** — выберите модель, число эпох и скорость обучения, нажмите «Обучить», сохраните модель.
+3. **Модель** — либо загрузите готовую модель из файла `.pt` или `.joblib`.
+4. **Прогноз** — введите данные клиента или загрузите список клиентов и скачайте результат.
+5. **Сравнение** — сравните модели на тестовой выборке и сохраните таблицу.
+
+### О сервисе
+* Назначение: поддержка решений по удержанию держателей кредитных карт.
+* Данные: открытый учебный набор Credit Card Customers (BankChurners), Kaggle, лицензия CC0.
+* Модели: нейросеть MLP (PyTorch) и градиентный бустинг (scikit-learn).
+* Автор: {AUTHOR}. Тема ВКР: «{THESIS_TOPIC}».
+""")
+
+
 def build_interface() -> gr.Blocks:
     """Собирает интерфейс приложения из вкладок."""
     with gr.Blocks(title=APP_TITLE) as demo:
@@ -539,6 +619,8 @@ def build_interface() -> gr.Blocks:
             build_training_tab(state)
             build_model_tab(state)
             build_prediction_tab(state)
+            build_comparison_tab(state)
+            build_help_tab()
         gr.Markdown(f"---\nАвтор: {AUTHOR}. Тема ВКР: «{THESIS_TOPIC}».")
     return demo
 
