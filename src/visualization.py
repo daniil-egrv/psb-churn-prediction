@@ -279,3 +279,50 @@ def plot_model_comparison(table: pd.DataFrame, path=None,
     ax.grid(axis="y", alpha=0.3)
     fig.tight_layout()
     return _save(fig, path)
+
+
+def plot_feature_importance(table: pd.DataFrame, title: str = "Важность признаков", path=None, top: int = 17):
+    """Горизонтальная диаграмма перестановочной важности признаков (падение ROC-AUC)."""
+    table = table.head(top).iloc[::-1]
+    fig, ax = plt.subplots(figsize=(8, 0.38 * len(table) + 1.2))
+    ax.barh([ru(f) for f in table["feature"]], table["importance"], xerr=table["std"],
+            color="#4C72B0", ecolor="gray", capsize=3)
+    ax.set_xlabel("Падение ROC-AUC при перемешивании признака")
+    ax.set_title(title)
+    ax.grid(axis="x", alpha=0.3)
+    fig.tight_layout()
+    return _save(fig, path)
+
+
+def plot_roc_curves(curves: dict, path=None):
+    """
+    ROC-кривые нескольких моделей на одном графике.
+
+    :param curves: {название модели: (fpr, tpr, auc)}
+    """
+    fig, ax = plt.subplots(figsize=(6.5, 6))
+    for name, (fpr, tpr, auc) in curves.items():
+        ax.plot(fpr, tpr, label=f"{name} (AUC = {auc:.3f})")
+    ax.plot([0, 1], [0, 1], linestyle="--", color="gray", label="Случайный прогноз")
+    ax.set_xlabel("Доля ложных тревог (FPR)")
+    ax.set_ylabel("Доля найденных ушедших (полнота, TPR)")
+    ax.set_title("ROC-кривые моделей на тестовой выборке")
+    ax.grid(alpha=0.3)
+    ax.legend(fontsize=8, loc="lower right")
+    fig.tight_layout()
+    return _save(fig, path)
+
+
+def plot_lift(table: pd.DataFrame, title: str = "Охват ушедших клиентов по группам риска", path=None):
+    """Кривая охвата: какую долю ушедших банк найдёт, обзвонив первые N% клиентов списка."""
+    shares = np.arange(1, len(table) + 1) * 100 / len(table)
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    ax.plot(np.r_[0, shares], np.r_[0, table["Охват ушедших, %"]], marker="o", label="Модель")
+    ax.plot([0, 100], [0, 100], linestyle="--", color="gray", label="Случайный выбор клиентов")
+    ax.set_xlabel("Доля обзвоненных клиентов (по убыванию риска), %")
+    ax.set_ylabel("Доля найденных ушедших, %")
+    ax.set_title(title)
+    ax.grid(alpha=0.3)
+    ax.legend()
+    fig.tight_layout()
+    return _save(fig, path)

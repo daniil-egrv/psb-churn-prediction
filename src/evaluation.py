@@ -201,3 +201,95 @@ def save_comparison(table: pd.DataFrame, path=COMPARISON_FILE) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     table.to_csv(path, index=False, encoding="utf-8-sig")
     return path
+
+
+# ---------------------------------------------------------------------------
+# Важность признаков и кривые качества
+# ---------------------------------------------------------------------------
+
+
+def permutation_importance(loaded, x: np.ndarray, y, feature_groups: dict,
+                           n_repeats: int = 5, seed: int = 42) -> pd.DataFrame:
+    """
+    Перестановочная важность признаков: насколько падает ROC-AUC модели, если
+    случайно перемешать значения одного исходного признака.
+
+    Для категориальных признаков перемешиваются сразу все его one-hot столбцы,
+    поэтому важность считается по исходным признакам, а не по столбцам матрицы.
+    Метод не зависит от типа модели и подходит и для нейросети, и для бустинга.
+
+    :param loaded: модель (объект с методом predict_proba)
+    :param x: матрица признаков (например, проверочная выборка)
+    :param y: истинные метки
+    :param feature_groups: {исходный признак: [номера столбцов матрицы]}
+    :param n_repeats: сколько раз повторять перемешивание
+    :return: таблица «признак — среднее падение ROC-AUC — отклонение»
+    """
+    rng = np.random.default_rng(seed)
+    base = roc_auc_score(y, loaded.predict_proba(x))
+    rows = []
+    for feature, columns in feature_groups.items():
+        drops = []
+        for _ in range(n_repeats):
+            shuffled = x.copy()
+            order = rng.permutation(len(x))
+            # Перемешиваем строки сразу во всех столбцах признака
+            shuffled[:, columns] = x[order][:, columns]
+            drops.append(base - roc_auc_score(y, loaded.predict_proba(shuffled)))
+        rows.append({"feature": feature, "importance": float(np.mean(drops)),
+                     "std": float(np.std(drops))})
+    return pd.DataFrame(rows).sort_values("importance", ascending=False).reset_index(drop=True)
+
+
+def feature_groups_from_names(feature_names, numeric, categorical) -> dict:
+    """
+    Сопоставляет исходным признакам номера столбцов матрицы после преобразования.
+
+    Названия one-hot столбцов имеют вид «Gender_F», «Card_Category_Blue».
+    """
+    groups = {}
+    for i, name in enumerate(feature_names):
+        if name in numeric:
+            groups[name] = [i]
+            continue
+        for col in categorical:
+            if name.startswith(col + "_"):
+                groups.setdefault(col, []).append(i)
+                break
+    return groups
+
+
+def roc_points(y_true, y_prob) -> tuple[np.ndarray, np.ndarray]:
+    """Точки ROC-кривой: доля ложных тревог (FPR) и доля найденных ушедших (TPR)."""
+    from sklearn.metrics import roc_curve
+
+    fpr, tpr, _ = roc_curve(np.asarray(y_true).astype(int), np.asarray(y_prob, dtype=float))
+    return fpr, tpr
+
+
+def lift_table(y_true, y_prob, n_groups: int = 10) -> pd.DataFrame:
+    """
+    Таблица лифта по децилям риска: клиенты сортируются по вероятности ухода
+    и делятся на равные группы. Показывает, какую долю всех ушедших банк
+    охватит, если обзвонит первые 10%, 20%, … клиентов из списка модели.
+
+    :return: таблица «группа — клиентов — ушедших — доля оттока — охват ушедших, % — лифт»
+    """
+    order = np.argsort(-np.asarray(y_prob, dtype=float))
+    y_sorted = np.asarray(y_true).astype(int)[order]
+    groups = np.array_split(y_sorted, n_groups)
+    total_churn = y_sorted.sum()
+    overall_rate = y_sorted.mean()
+    rows, cumulative = [], 0
+    for i, group in enumerate(groups, start=1):
+        cumulative += group.sum()
+        rate = group.mean() if len(group) else 0.0
+        rows.append({
+            "Группа риска": f"{(i - 1) * 100 // n_groups}–{i * 100 // n_groups}%",
+            "Клиентов": len(group),
+            "Ушедших": int(group.sum()),
+            "Доля оттока, %": round(rate * 100, 1),
+            "Охват ушедших, %": round(cumulative / total_churn * 100, 1) if total_churn else 0.0,
+            "Лифт": round(rate / overall_rate, 2) if overall_rate else 0.0,
+        })
+    return pd.DataFrame(rows)
