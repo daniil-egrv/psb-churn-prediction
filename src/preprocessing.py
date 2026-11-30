@@ -22,7 +22,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
-from src.data import DATA_DIR, PROJECT_ROOT, TARGET_COLUMN, DataLoadError
+from src.data import DATA_DIR, PROJECT_ROOT, TARGET_COLUMN, DataLoadError, field_name
 
 # Фиксированное зерно генератора случайных чисел: при повторном запуске
 # разбиение и обучение дают те же результаты
@@ -298,7 +298,7 @@ def validate_client_data(df: pd.DataFrame) -> pd.DataFrame:
             row = int(np.flatnonzero(bad_rows.to_numpy())[0]) + 1
             value = df[col].iloc[row - 1]
             raise DataLoadError(
-                f"В поле «{col}» (строка {row}) должно быть число, а указано «{value}»."
+                f"В поле «{field_name(col)}» (строка {row}) должно быть число, а указано «{value}»."
             )
         result[col] = converted.astype(float)
     # Категориальные поля: значение должно входить в известный список
@@ -307,7 +307,7 @@ def validate_client_data(df: pd.DataFrame) -> pd.DataFrame:
         unknown = sorted(set(values) - set(allowed))
         if unknown:
             raise DataLoadError(
-                f"Неизвестное значение «{unknown[0]}» в поле «{col}». "
+                f"Неизвестное значение «{unknown[0]}» в поле «{field_name(col)}». "
                 f"Допустимые значения: {', '.join(allowed)}."
             )
         result[col] = values

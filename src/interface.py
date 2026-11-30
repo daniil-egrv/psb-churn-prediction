@@ -37,6 +37,19 @@ FORCE_RUSSIAN_HEAD = """
 """
 
 
+# Стили страницы. Gradio 6.33 показывает в заголовке всплывающего окна тип
+# сообщения на английском («Error», «Warning», «Info») и не использует параметр
+# title, поэтому заголовок заменяется русским текстом средствами CSS (БР-01)
+RUSSIAN_TOAST_CSS = """
+.toast-title { font-size: 0 !important; }
+.toast-title::before { font-size: var(--text-lg, 16px); }
+.toast-title.error::before { content: "Ошибка"; }
+.toast-title.warning::before { content: "Предупреждение"; }
+.toast-title.info::before { content: "Сообщение"; }
+.toast-title.success::before { content: "Готово"; }
+"""
+
+
 class AppState:
     """
     Состояние сеанса пользователя: загруженный набор, подготовленные выборки,
@@ -54,12 +67,27 @@ class AppState:
     def require_data(self):
         """Проверяет, что набор данных загружен, иначе выводит ошибку на русском."""
         if self.prepared is None:
-            raise gr.Error("Сначала загрузите набор данных на вкладке «Данные».")
+            raise fail("Сначала загрузите набор данных на вкладке «Данные».")
 
     def require_model(self):
         """Проверяет, что модель обучена или загружена."""
         if self.model is None:
-            raise gr.Error("Сначала обучите модель на вкладке «Обучение» или загрузите её на вкладке «Модель».")
+            raise fail("Сначала обучите модель на вкладке «Обучение» или загрузите её на вкладке «Модель».")
+
+
+def fail(message: str) -> gr.Error:
+    """Создаёт ошибку Gradio с русским заголовком всплывающего окна (БР-01)."""
+    return gr.Error(message, title="Ошибка")
+
+
+def warn(message: str) -> None:
+    """Показывает предупреждение с русским заголовком (БР-01)."""
+    gr.Warning(message, title="Предупреждение")
+
+
+def notify(message: str) -> None:
+    """Показывает уведомление об успешном действии с русским заголовком (БР-01)."""
+    gr.Info(message, title="Готово")
 
 
 def output_path(file_name: str) -> Path:
@@ -116,7 +144,7 @@ def _load_and_show(state: AppState, loader, *args):
         summary = set_dataset(state, raw_df, source)
     except DataLoadError as exc:
         # Ошибку показываем всплывающим сообщением и в поле статуса
-        gr.Warning(str(exc))
+        warn(str(exc))
         return state, f"**Ошибка:** {exc}", gr.update()
     return state, summary, raw_df.head(PREVIEW_ROWS)
 
@@ -155,7 +183,7 @@ def on_save_dataset(kind: str, file_name: str, state: AppState):
     try:
         path = data_module.save_dataset(df, output_path(name))
     except DataLoadError as exc:
-        raise gr.Error(str(exc)) from exc
+        raise fail(str(exc)) from exc
     return str(path), f"Набор сохранён в файл **{path.name}** ({len(df)} строк). Скачайте его по ссылке ниже."
 
 
@@ -170,7 +198,8 @@ def build_data_tab(state: gr.State):
             local_button = gr.Button("Загрузить локальную копию (data/BankChurners.csv)")
             upload = gr.File(label="Или загрузите свой CSV-файл", file_types=[".csv"], type="filepath")
         status = gr.Markdown("Набор данных ещё не загружен.")
-        preview = gr.Dataframe(label=f"Первые {PREVIEW_ROWS} строк набора", interactive=False, wrap=True)
+        # wrap=False: заголовки не переносятся по буквам, таблица прокручивается по горизонтали (БР-04)
+        preview = gr.Dataframe(label=f"Первые {PREVIEW_ROWS} строк набора", interactive=False, wrap=False)
         url_button.click(on_load_url, [url_box, state], [state, status, preview])
         local_button.click(on_load_local, [state], [state, status, preview])
         upload.upload(on_upload_csv, [upload, state], [state, status, preview])
@@ -210,11 +239,11 @@ def check_training_params(epochs, learning_rate) -> tuple[int, float]:
         epochs = int(epochs)
         learning_rate = float(learning_rate)
     except (TypeError, ValueError) as exc:
-        raise gr.Error("Число эпох и скорость обучения должны быть числами.") from exc
+        raise fail("Число эпох и скорость обучения должны быть числами.") from exc
     if not 1 <= epochs <= MAX_EPOCHS:
-        raise gr.Error(f"Число эпох должно быть от 1 до {MAX_EPOCHS}.")
+        raise fail(f"Число эпох должно быть от 1 до {MAX_EPOCHS}.")
     if not MIN_LEARNING_RATE <= learning_rate <= MAX_LEARNING_RATE:
-        raise gr.Error(f"Скорость обучения должна быть от {MIN_LEARNING_RATE} до {MAX_LEARNING_RATE}.")
+        raise fail(f"Скорость обучения должна быть от {MIN_LEARNING_RATE} до {MAX_LEARNING_RATE}.")
     return epochs, learning_rate
 
 
@@ -277,7 +306,7 @@ def on_save_model(file_name: str, state: AppState):
     try:
         path = models.save_loaded_model(state.model, output_path(name), feature_names)
     except (models.ModelLoadError, OSError) as exc:
-        raise gr.Error(f"Не удалось сохранить модель: {exc}") from exc
+        raise fail(f"Не удалось сохранить модель: {exc}") from exc
     return str(path), f"Модель сохранена в файл **{path.name}**. Скачайте его по ссылке ниже."
 
 
@@ -343,11 +372,11 @@ def activate_model(state: AppState, path) -> str:
     try:
         loaded = models.load_model(path)
     except models.ModelLoadError as exc:
-        raise gr.Error(str(exc)) from exc
+        raise fail(str(exc)) from exc
     n_inputs = (loaded.info.get("architecture", {}).get("input_dim") if loaded.kind == "mlp"
                 else getattr(loaded.model, "n_features_in_", None))
     if n_inputs is not None and n_inputs != EXPECTED_INPUTS:
-        raise gr.Error(f"Модель ожидает {n_inputs} признаков, а сервис готовит {EXPECTED_INPUTS}. "
+        raise fail(f"Модель ожидает {n_inputs} признаков, а сервис готовит {EXPECTED_INPUTS}. "
                        "Файл обучен на другом наборе признаков.")
     state.model = loaded
     return loaded.describe()
@@ -356,19 +385,19 @@ def activate_model(state: AppState, path) -> str:
 def on_load_model_file(file, state: AppState):
     """Загрузка модели из файла пользователя (.pt или .joblib)."""
     if file is None:
-        raise gr.Error("Файл модели не выбран.")
+        raise fail("Файл модели не выбран.")
     path = Path(file if isinstance(file, str) else file.name)
     description = activate_model(state, path)
-    gr.Info("Модель загружена")
+    notify("Модель загружена")
     return state, description
 
 
 def on_load_builtin(choice: str, state: AppState):
     """Загрузка одной из готовых моделей репозитория."""
     if choice not in BUILTIN_MODELS:
-        raise gr.Error("Выберите модель из списка.")
+        raise fail("Выберите модель из списка.")
     description = activate_model(state, BUILTIN_MODELS[choice])
-    gr.Info("Модель загружена")
+    notify("Модель загружена")
     return state, description
 
 
@@ -423,7 +452,7 @@ def current_preprocessor(state: AppState):
     try:
         return prep.load_preprocessor()
     except DataLoadError as exc:
-        raise gr.Error(str(exc)) from exc
+        raise fail(str(exc)) from exc
 
 
 def predict_table(state: AppState, clients: pd.DataFrame) -> pd.DataFrame:
@@ -437,7 +466,7 @@ def predict_table(state: AppState, clients: pd.DataFrame) -> pd.DataFrame:
     try:
         checked = prep.validate_client_data(clients)
     except DataLoadError as exc:
-        raise gr.Error(str(exc)) from exc
+        raise fail(str(exc)) from exc
     features = prep.transform_features(current_preprocessor(state), checked)
     probabilities = state.model.predict_proba(features)
     decisions = probabilities >= state.model.threshold
@@ -458,7 +487,7 @@ def on_predict_one(state: AppState, *values):
     try:
         result = predict_table(state, client)
     except gr.Error as exc:
-        gr.Warning(exc.message)
+        warn(exc.message)
         return None, f"**Прогноз не выполнен.** {exc.message}"
     probability = float(result["Вероятность ухода"].iloc[0])
     decision = result["Решение"].iloc[0]
@@ -498,12 +527,12 @@ def on_predict_csv(file, state: AppState):
     :return: таблица результата (первые строки), путь к файлу с полным результатом, сводка
     """
     if file is None:
-        raise gr.Error("Файл со списком клиентов не выбран.")
+        raise fail("Файл со списком клиентов не выбран.")
     path = Path(file if isinstance(file, str) else file.name)
     try:
         clients = data_module.load_user_csv(path)
     except DataLoadError as exc:
-        raise gr.Error(str(exc)) from exc
+        raise fail(str(exc)) from exc
     result = predict_table(state, clients)
     # Сохраняем полный результат в CSV (UTF-8 с BOM, чтобы файл корректно открывался в Excel)
     out_path = output_path(f"{path.stem}_прогноз.csv")
@@ -554,7 +583,7 @@ def on_compare(builtin_choices, uploaded_files, include_current: bool, state: Ap
         try:
             set_dataset(state, data_module.load_local(), "локальный файл data/BankChurners.csv")
         except DataLoadError as exc:
-            raise gr.Error(str(exc)) from exc
+            raise fail(str(exc)) from exc
     entries = []
     for choice in builtin_choices or []:
         entries.append((choice, models.load_model(BUILTIN_MODELS[choice])))
@@ -563,11 +592,11 @@ def on_compare(builtin_choices, uploaded_files, include_current: bool, state: Ap
         try:
             entries.append((path.name, models.load_model(path)))
         except models.ModelLoadError as exc:
-            raise gr.Error(str(exc)) from exc
+            raise fail(str(exc)) from exc
     if include_current and state.model is not None:
         entries.append((f"Текущая: {state.model.name}", state.model))
     if not entries:
-        raise gr.Error("Выберите хотя бы одну модель для сравнения.")
+        raise fail("Выберите хотя бы одну модель для сравнения.")
     prepared = state.prepared
     table = ev.compare_models(entries, prepared["X_test"], prepared["y_test"])
     figure = viz.plot_model_comparison(table)
@@ -637,4 +666,7 @@ def build_interface() -> gr.Blocks:
 def launch(**kwargs):
     """Запускает веб-приложение (по умолчанию на http://127.0.0.1:7860)."""
     demo = build_interface()
-    demo.launch(head=FORCE_RUSSIAN_HEAD, **kwargs)
+    # В подвале оставляем только переведённые ссылки; служебная ссылка «Runs»
+    # не переводится на русский и пользователю не нужна (БР-05)
+    kwargs.setdefault("footer_links", ["api", "gradio", "settings"])
+    demo.launch(head=FORCE_RUSSIAN_HEAD, css=RUSSIAN_TOAST_CSS, **kwargs)

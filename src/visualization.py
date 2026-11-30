@@ -21,32 +21,13 @@ import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+from src import data  # noqa: E402
+
 # Папка для сохранения рисунков
 FIGURES_DIR = Path(__file__).resolve().parent.parent / "results" / "figures"
 
-# Русские названия признаков для подписей на графиках
-FEATURE_NAMES_RU = {
-    "Customer_Age": "Возраст клиента",
-    "Gender": "Пол",
-    "Dependent_count": "Число иждивенцев",
-    "Education_Level": "Образование",
-    "Marital_Status": "Семейное положение",
-    "Income_Category": "Категория дохода",
-    "Card_Category": "Категория карты",
-    "Months_on_book": "Срок обслуживания, мес.",
-    "Total_Relationship_Count": "Число продуктов банка",
-    "Months_Inactive_12_mon": "Месяцев без активности за год",
-    "Contacts_Count_12_mon": "Обращений в банк за год",
-    "Credit_Limit": "Кредитный лимит",
-    "Total_Revolving_Bal": "Возобновляемый остаток долга",
-    "Avg_Open_To_Buy": "Доступный остаток лимита",
-    "Total_Amt_Chng_Q4_Q1": "Изменение суммы операций Q4/Q1",
-    "Total_Trans_Amt": "Сумма операций за год",
-    "Total_Trans_Ct": "Число операций за год",
-    "Total_Ct_Chng_Q4_Q1": "Изменение числа операций Q4/Q1",
-    "Avg_Utilization_Ratio": "Средняя загрузка лимита",
-    "Attrition_Flag": "Отток (1 — ушёл)",
-}
+# Русские названия признаков (общие для графиков и сообщений об ошибках)
+FEATURE_NAMES_RU = data.FEATURE_NAMES_RU
 
 # Подписи классов целевого признака
 CLASS_NAMES = {0: "Остался", 1: "Ушёл"}

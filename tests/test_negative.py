@@ -123,3 +123,18 @@ def test_prediction_error_clears_previous_result():
     probabilities, text = ui.on_predict_one(state, *values)
     assert probabilities is None
     assert "Прогноз не выполнен" in text and "Вероятность ухода" not in text
+
+
+def test_error_message_uses_russian_field_name(clean_df):
+    """БР-02: в сообщении об ошибке ввода указано русское название поля."""
+    client = clean_df[prep.MODEL_FEATURES].head(1).astype(object)
+    client.loc[client.index[0], "Customer_Age"] = "сорок"
+    with pytest.raises(data.DataLoadError, match="Возраст клиента"):
+        prep.validate_client_data(client)
+
+
+def test_errors_have_russian_title():
+    """БР-01: всплывающие ошибки интерфейса имеют русский заголовок."""
+    from src import interface as ui
+
+    assert ui.fail("проверка").title == "Ошибка"
