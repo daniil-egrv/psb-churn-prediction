@@ -448,9 +448,18 @@ def predict_table(state: AppState, clients: pd.DataFrame) -> pd.DataFrame:
 
 
 def on_predict_one(state: AppState, *values):
-    """Кнопка «Рассчитать прогноз» для одного клиента из формы."""
+    """
+    Кнопка «Рассчитать прогноз» для одного клиента из формы.
+
+    При ошибке ввода прежний результат очищается (БР-03), чтобы пользователь
+    не принял прогноз по старым данным за прогноз по новым.
+    """
     client = pd.DataFrame([dict(zip(prep.MODEL_FEATURES, values))])
-    result = predict_table(state, client)
+    try:
+        result = predict_table(state, client)
+    except gr.Error as exc:
+        gr.Warning(exc.message)
+        return None, f"**Прогноз не выполнен.** {exc.message}"
     probability = float(result["Вероятность ухода"].iloc[0])
     decision = result["Решение"].iloc[0]
     verdict = ("**Клиент, вероятно, уйдёт** — рекомендуется предложение по удержанию."

@@ -110,3 +110,16 @@ def test_bad_training_params(epochs, rate):
     """Недопустимые число эпох и скорость обучения отклоняются."""
     with pytest.raises(gr.Error):
         check_training_params(epochs, rate)
+
+
+def test_prediction_error_clears_previous_result():
+    """БР-03: при ошибке ввода прогноз очищается, показывается только сообщение об ошибке."""
+    from src import interface as ui
+
+    state = ui.AppState()
+    ui.on_load_builtin("model2.pt — улучшенная нейросеть", state)
+    values = [ui.DEFAULT_CLIENT[col] for col in prep.MODEL_FEATURES]
+    values[prep.MODEL_FEATURES.index("Customer_Age")] = "сорок"
+    probabilities, text = ui.on_predict_one(state, *values)
+    assert probabilities is None
+    assert "Прогноз не выполнен" in text and "Вероятность ухода" not in text
