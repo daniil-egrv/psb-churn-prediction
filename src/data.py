@@ -329,3 +329,32 @@ def prepare_dataset(df: pd.DataFrame) -> pd.DataFrame:
     df = encode_target(df)
     # Оставляем столбцы в фиксированном порядке: признаки, затем целевой
     return df[REQUIRED_TRAIN_COLUMNS].reset_index(drop=True)
+
+
+def quality_report(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Отчёт о качестве данных по каждому столбцу: тип, число пропусков,
+    число уникальных значений, число значений «Unknown», минимум и максимум.
+
+    :param df: проверяемая таблица
+    :return: таблица отчёта (одна строка на столбец)
+    """
+    rows = []
+    for col in df.columns:
+        series = df[col]
+        numeric = pd.api.types.is_numeric_dtype(series)
+        rows.append({
+            "Столбец": col,
+            "Название": FEATURE_NAMES_RU.get(col, "—"),
+            "Тип": "число" if numeric else "категория",
+            "Пропусков": int(series.isna().sum()),
+            "Уникальных": int(series.nunique()),
+            "Unknown": 0 if numeric else int((series.astype(str) == "Unknown").sum()),
+            "Минимум": round(float(series.min()), 3) if numeric else "—",
+            "Максимум": round(float(series.max()), 3) if numeric else "—",
+        })
+    report = pd.DataFrame(rows)
+    # Отдельной строкой — число полных дубликатов строк
+    duplicates = int(df.duplicated().sum())
+    report.attrs["duplicates"] = duplicates
+    return report

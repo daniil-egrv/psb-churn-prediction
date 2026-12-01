@@ -26,6 +26,8 @@ def test_full_scenario(tmp_path, monkeypatch, clients_csv):
     assert "Набор загружен" in summary and len(preview) == ui.PREVIEW_ROWS
     saved_path, _ = ui.on_save_dataset("Очищенный набор", "clean.csv", state)
     assert pd.read_csv(saved_path).shape == (10127, 20)
+    text, quality, *plots = ui.on_analyze(state)
+    assert "дубликатов" in text and len(quality) == 20
 
     # 2. Обучение градиентного бустинга и сохранение модели в файл
     state, log, figure, metrics = ui.on_train(ui.MODEL_GB, 50, 0.1, False, state, progress=no_progress)
@@ -34,9 +36,11 @@ def test_full_scenario(tmp_path, monkeypatch, clients_csv):
     model_path, _ = ui.on_save_model("gb_test", state)
     assert model_path.endswith(".joblib")
 
-    # 3. Загрузка сохранённой модели из файла
+    # 3. Загрузка сохранённой модели из файла и важность признаков
     state, description = ui.on_load_model_file(model_path, state)
     assert "градиентный бустинг" in description
+    importance, _ = ui.on_importance(state, progress=no_progress)
+    assert len(importance) == len(prep.MODEL_FEATURES)
 
     # 4. Прогноз для одного клиента из формы
     values = [ui.DEFAULT_CLIENT[col] for col in prep.MODEL_FEATURES]
@@ -51,8 +55,9 @@ def test_full_scenario(tmp_path, monkeypatch, clients_csv):
     assert "Обработано клиентов: **15**" in batch_summary
 
     # 6. Сравнение моделей репозитория и текущей модели
-    comparison, plot, csv_path, compare_summary = ui.on_compare(
+    comparison, plot, csv_path, compare_summary, roc, lift, lift_plot = ui.on_compare(
         list(ui.BUILTIN_MODELS), None, True, state)
+    assert lift["Клиентов"].sum() == len(state.prepared["y_test"])
     assert len(comparison) == 5  # базовая линия + 3 модели + текущая
     assert (comparison["Accuracy"] >= 0.7).iloc[1:].all()
     assert "Лучшая модель" in compare_summary

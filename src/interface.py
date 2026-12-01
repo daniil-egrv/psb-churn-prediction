@@ -187,6 +187,24 @@ def on_save_dataset(kind: str, file_name: str, state: AppState):
     return str(path), f"Набор сохранён в файл **{path.name}** ({len(df)} строк). Скачайте его по ссылке ниже."
 
 
+def on_analyze(state: AppState):
+    """
+    Кнопка «Проанализировать набор»: отчёт о качестве данных и графики
+    (распределение классов, матрица корреляций, доля оттока по категориям).
+    """
+    state.require_data()
+    clean = state.clean_df
+    report = data_module.quality_report(clean)
+    churn = clean[data_module.TARGET_COLUMN].mean()
+    text = (f"Строк: **{len(clean)}**, полных дубликатов: **{report.attrs['duplicates']}**, "
+            f"пропусков: **{int(report['Пропусков'].sum())}**, значений «Unknown»: "
+            f"**{int(report['Unknown'].sum())}**. Доля ушедших: **{churn:.1%}** — классы несбалансированы, "
+            "поэтому качество моделей оценивается по F1 и полноте по классу «ушёл».")
+    categorical = [c for c in clean.columns if not pd.api.types.is_numeric_dtype(clean[c])]
+    return (text, report, viz.plot_class_distribution(clean), viz.plot_correlation_matrix(clean),
+            viz.plot_categorical_churn(clean, categorical))
+
+
 def build_data_tab(state: gr.State):
     """Вкладка «Данные»: загрузка по ссылке, из файла, просмотр."""
     with gr.Tab("Данные"):
@@ -213,6 +231,15 @@ def build_data_tab(state: gr.State):
         save_status = gr.Markdown()
         save_file = gr.File(label="Сохранённый файл", interactive=False)
         save_button.click(on_save_dataset, [save_kind, save_name, state], [save_file, save_status])
+        gr.Markdown("### Анализ набора")
+        analyze_button = gr.Button("Проанализировать набор")
+        analysis_text = gr.Markdown()
+        quality = gr.Dataframe(label="Качество данных по столбцам", interactive=False, wrap=False)
+        with gr.Row():
+            class_plot = gr.Plot(label="Распределение классов")
+            corr_plot = gr.Plot(label="Матрица корреляций")
+        category_plot = gr.Plot(label="Доля ушедших по категориям")
+        analyze_button.click(on_analyze, [state], [analysis_text, quality, class_plot, corr_plot, category_plot])
     return status
 
 
@@ -401,6 +428,29 @@ def on_load_builtin(choice: str, state: AppState):
     return state, description
 
 
+def on_importance(state: AppState, progress=gr.Progress()):
+    """
+    Кнопка «Рассчитать важность признаков» для текущей модели (по проверочной выборке).
+    Показывает, какие признаки сильнее всего влияют на прогноз ухода.
+    """
+    state.require_model()
+    if state.prepared is None:
+        try:
+            set_dataset(state, data_module.load_local(), "локальный файл data/BankChurners.csv")
+        except DataLoadError as exc:
+            raise fail(str(exc)) from exc
+    progress(0, desc="Перемешивание признаков…")
+    prepared = state.prepared
+    groups = ev.feature_groups_from_names(prepared["feature_names"], prep.NUMERIC_FEATURES,
+                                          prep.CATEGORICAL_FEATURES)
+    table = ev.permutation_importance(state.model, prepared["X_valid"], prepared["y_valid"], groups)
+    figure = viz.plot_feature_importance(table, f"Важность признаков: {state.model.name}")
+    shown = pd.DataFrame({"Признак": [viz.ru(f) for f in table["feature"]],
+                          "Падение ROC-AUC": table["importance"].round(4),
+                          "Отклонение": table["std"].round(4)})
+    return shown, figure
+
+
 def build_model_tab(state: gr.State):
     """Вкладка «Модель»: загрузка обученной модели из файла."""
     with gr.Tab("Модель"):
@@ -415,6 +465,14 @@ def build_model_tab(state: gr.State):
                                  value="Модель не загружена.")
         builtin_button.click(on_load_builtin, [builtin, state], [state, description])
         model_file.upload(on_load_model_file, [model_file, state], [state, description])
+        gr.Markdown("### Важность признаков текущей модели\n"
+                    "Показывает, насколько ухудшается качество (ROC-AUC) на проверочной выборке, "
+                    "если перемешать значения признака: чем больше падение, тем важнее признак.")
+        importance_button = gr.Button("Рассчитать важность признаков")
+        with gr.Row():
+            importance_table = gr.Dataframe(label="Важность признаков", interactive=False)
+            importance_plot = gr.Plot(label="Диаграмма важности")
+        importance_button.click(on_importance, [state], [importance_table, importance_plot])
     return description
 
 
@@ -644,12 +702,25 @@ def on_compare(builtin_choices, uploaded_files, include_current: bool, state: Ap
     prepared = state.prepared
     table = ev.compare_models(entries, prepared["X_test"], prepared["y_test"])
     figure = viz.plot_model_comparison(table)
+    # ROC-кривые всех моделей и кривая охвата для лучшей по ROC-AUC модели
+    curves, best_auc, best_entry = {}, -1.0, None
+    for name, loaded in entries:
+        probabilities = loaded.predict_proba(prepared["X_test"])
+        auc = ev.compute_metrics(prepared["y_test"], probabilities)["roc_auc"]
+        curves[name] = (*ev.roc_points(prepared["y_test"], probabilities), auc)
+        if auc > best_auc:
+            best_auc, best_entry = auc, (name, probabilities)
+    roc_figure = viz.plot_roc_curves(curves)
+    lift = ev.lift_table(prepared["y_test"], best_entry[1])
+    lift_figure = viz.plot_lift(lift, f"Охват ушедших: {best_entry[0]}")
     path = ev.save_comparison(table, output_path("сравнение_моделей.csv"))
     best = table.iloc[1:].sort_values("F1 (ушёл)", ascending=False).iloc[0]
     summary = (f"Сравнение выполнено на тестовой выборке ({len(prepared['y_test'])} клиентов). "
                f"Лучшая модель по F1: **{best['Модель']}** (F1 = {best['F1 (ушёл)']:.3f}). "
                f"Таблица сохранена в файл **{path.name}**.")
-    return table, figure, str(path), summary
+    summary += (f" Если обзвонить 20% клиентов с наибольшим риском по лучшей модели, "
+                f"банк охватит **{lift['Охват ушедших, %'].iloc[1]:.0f}%** всех уходящих клиентов.")
+    return table, figure, str(path), summary, roc_figure, lift, lift_figure
 
 
 def build_comparison_tab(state: gr.State):
@@ -666,8 +737,12 @@ def build_comparison_tab(state: gr.State):
         table = gr.Dataframe(label="Метрики на тестовой выборке", interactive=False, wrap=True)
         plot = gr.Plot(label="Диаграмма сравнения")
         file = gr.File(label="Скачать таблицу сравнения (CSV)", interactive=False)
+        with gr.Row():
+            roc_plot = gr.Plot(label="ROC-кривые")
+            lift_plot = gr.Plot(label="Охват ушедших клиентов")
+        lift_table = gr.Dataframe(label="Группы риска лучшей модели (по 10% клиентов)", interactive=False)
         compare_button.click(on_compare, [builtin, uploaded, include_current, state],
-                             [table, plot, file, summary])
+                             [table, plot, file, summary, roc_plot, lift_table, lift_plot])
 
 
 def build_help_tab():
