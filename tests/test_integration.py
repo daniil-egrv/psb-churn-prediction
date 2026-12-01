@@ -44,7 +44,8 @@ def test_full_scenario(tmp_path, monkeypatch, clients_csv):
     assert abs(sum(probabilities.values()) - 1) < 1e-6 and "Вероятность ухода" in verdict
 
     # 5. Прогноз по CSV-файлу и сохранение результата
-    table, result_path, batch_summary = ui.on_predict_csv(str(clients_csv), state)
+    table, result_path, batch_summary, segments = ui.on_predict_csv(str(clients_csv), state)
+    assert segments["Клиентов"].sum() == 15
     result = pd.read_csv(result_path)
     assert len(result) == 15 and set(result["Решение"]) <= {"уйдёт", "останется"}
     assert "Обработано клиентов: **15**" in batch_summary

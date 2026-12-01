@@ -520,6 +520,46 @@ def build_single_prediction(state: gr.State):
     predict_button.click(on_predict_one, [state, *inputs], [probability, verdict])
 
 
+# Границы сегментов риска по вероятности ухода и рекомендуемые действия
+# менеджера по удержанию для каждого сегмента
+RISK_SEGMENTS = [
+    (0.70, "высокий", "персональный звонок менеджера и индивидуальное предложение"),
+    (0.40, "средний", "предложение по снижению платы за обслуживание или повышенный кешбэк"),
+    (0.15, "умеренный", "информирование о бонусной программе и новых продуктах"),
+    (0.00, "низкий", "стандартное обслуживание"),
+]
+
+
+def risk_segment(probability: float) -> tuple[str, str]:
+    """Возвращает сегмент риска и рекомендуемое действие для вероятности ухода."""
+    for bound, name, action in RISK_SEGMENTS:
+        if probability >= bound:
+            return name, action
+    return RISK_SEGMENTS[-1][1], RISK_SEGMENTS[-1][2]
+
+
+def add_risk_columns(result: pd.DataFrame) -> pd.DataFrame:
+    """Добавляет к результату прогноза столбцы «Сегмент риска» и «Рекомендация»."""
+    segments = [risk_segment(p) for p in result["Вероятность ухода"]]
+    result = result.copy()
+    result["Сегмент риска"] = [seg for seg, _ in segments]
+    result["Рекомендация"] = [action for _, action in segments]
+    return result
+
+
+def segment_summary(result: pd.DataFrame) -> pd.DataFrame:
+    """Сводка по сегментам риска: число клиентов и средняя вероятность ухода."""
+    order = [name for _, name, _ in RISK_SEGMENTS]
+    summary = (result.groupby("Сегмент риска")["Вероятность ухода"]
+               .agg(["count", "mean"]).reindex(order).fillna(0))
+    return pd.DataFrame({
+        "Сегмент риска": order,
+        "Клиентов": summary["count"].astype(int).to_numpy(),
+        "Средняя вероятность ухода, %": (summary["mean"] * 100).round(1).to_numpy(),
+        "Рекомендация": [action for _, _, action in RISK_SEGMENTS],
+    })
+
+
 def on_predict_csv(file, state: AppState):
     """
     Прогноз по CSV-файлу со списком клиентов.
@@ -533,29 +573,33 @@ def on_predict_csv(file, state: AppState):
         clients = data_module.load_user_csv(path)
     except DataLoadError as exc:
         raise fail(str(exc)) from exc
-    result = predict_table(state, clients)
+    result = add_risk_columns(predict_table(state, clients))
+    # Список клиентов сортируем по убыванию риска: первыми — кого удерживать
+    result = result.sort_values("Вероятность ухода", ascending=False).reset_index(drop=True)
     # Сохраняем полный результат в CSV (UTF-8 с BOM, чтобы файл корректно открывался в Excel)
     out_path = output_path(f"{path.stem}_прогноз.csv")
     result.to_csv(out_path, index=False, encoding="utf-8-sig")
     leaving = int((result["Решение"] == "уйдёт").sum())
     summary = (f"Обработано клиентов: **{len(result)}**. Прогноз «уйдёт»: **{leaving}** "
                f"({leaving / len(result):.1%}). Полный результат сохранён в файл **{out_path.name}**.")
-    shown = result[["Вероятность ухода", "Решение"] + [c for c in result.columns
-                                                         if c not in ("Вероятность ухода", "Решение")]]
-    return shown.head(50), str(out_path), summary
+    first = ["Вероятность ухода", "Решение", "Сегмент риска", "Рекомендация"]
+    shown = result[first + [c for c in result.columns if c not in first]]
+    return shown.head(50), str(out_path), summary, segment_summary(result)
 
 
 def build_batch_prediction(state: gr.State):
     """Прогноз по CSV-файлу со списком клиентов и сохранение результата."""
     gr.Markdown("### Прогноз по списку клиентов из CSV-файла\n"
-                "Файл должен содержать столбцы признаков набора BankChurners "
+                "Клиенты сортируются по убыванию вероятности ухода и делятся на сегменты риска "
+                "с рекомендуемым действием менеджера. Файл должен содержать столбцы признаков набора BankChurners "
                 "(лишние столбцы, например CLIENTNUM, сохраняются в результате без изменений).")
     csv_file = gr.File(label="CSV-файл со списком клиентов", file_types=[".csv"], type="filepath")
     batch_button = gr.Button("Рассчитать прогноз по файлу", variant="primary")
     batch_summary = gr.Markdown()
+    segments = gr.Dataframe(label="Сегменты риска и рекомендуемые действия", interactive=False, wrap=True)
     batch_table = gr.Dataframe(label="Результат (первые 50 строк)", interactive=False, wrap=True)
     batch_file = gr.File(label="Скачать результат прогноза (CSV)", interactive=False)
-    batch_button.click(on_predict_csv, [csv_file, state], [batch_table, batch_file, batch_summary])
+    batch_button.click(on_predict_csv, [csv_file, state], [batch_table, batch_file, batch_summary, segments])
 
 
 def build_prediction_tab(state: gr.State):
