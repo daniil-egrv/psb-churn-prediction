@@ -654,8 +654,8 @@ def build_batch_prediction(state: gr.State):
     csv_file = gr.File(label="CSV-файл со списком клиентов", file_types=[".csv"], type="filepath")
     batch_button = gr.Button("Рассчитать прогноз по файлу", variant="primary")
     batch_summary = gr.Markdown()
-    segments = gr.Dataframe(label="Сегменты риска и рекомендуемые действия", interactive=False, wrap=True)
-    batch_table = gr.Dataframe(label="Результат (первые 50 строк)", interactive=False, wrap=True)
+    segments = gr.Dataframe(label="Сегменты риска и рекомендуемые действия", interactive=False, wrap=False)
+    batch_table = gr.Dataframe(label="Результат (первые 50 строк)", interactive=False, wrap=False)
     batch_file = gr.File(label="Скачать результат прогноза (CSV)", interactive=False)
     batch_button.click(on_predict_csv, [csv_file, state], [batch_table, batch_file, batch_summary, segments])
 
@@ -734,7 +734,7 @@ def build_comparison_tab(state: gr.State):
         include_current = gr.Checkbox(value=False, label="Добавить текущую модель (обученную или загруженную)")
         compare_button = gr.Button("Сравнить модели", variant="primary")
         summary = gr.Markdown()
-        table = gr.Dataframe(label="Метрики на тестовой выборке", interactive=False, wrap=True)
+        table = gr.Dataframe(label="Метрики на тестовой выборке", interactive=False, wrap=False)
         plot = gr.Plot(label="Диаграмма сравнения")
         file = gr.File(label="Скачать таблицу сравнения (CSV)", interactive=False)
         with gr.Row():
