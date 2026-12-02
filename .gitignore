@@ -20,3 +20,4 @@ flagged/
 
 # Временные выгрузки приложения
 outputs/
+venv_check/
