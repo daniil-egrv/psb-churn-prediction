@@ -107,35 +107,84 @@ def output_path(file_name: str) -> Path:
 PREVIEW_ROWS = 10
 
 
-def set_dataset(state: AppState, raw_df: pd.DataFrame, source: str) -> str:
+# Очищенный стандартный набор BankChurners (читается один раз за сеанс):
+# с ним сравниваются загруженные наборы и на нём сравниваются модели
+_REFERENCE_CACHE = {}
+
+
+def reference_dataset() -> pd.DataFrame | None:
+    """Очищенная локальная копия BankChurners или None, если файла нет."""
+    if "clean" not in _REFERENCE_CACHE:
+        try:
+            _REFERENCE_CACHE["clean"] = data_module.prepare_dataset(data_module.load_local())
+        except DataLoadError:
+            return None
+    return _REFERENCE_CACHE["clean"]
+
+
+def is_reference_dataset(clean: pd.DataFrame) -> bool:
     """
-    Очищает загруженный набор, делит его на выборки и запоминает в состоянии.
+    True, если загруженный набор совпадает со стандартным BankChurners
+    строка в строку. Только для него подходят сохранённые индексы разбиения.
+    """
+    reference = reference_dataset()
+    if reference is None or len(reference) != len(clean):
+        return False
+    try:
+        pd.testing.assert_frame_equal(
+            reference.reset_index(drop=True), clean.reset_index(drop=True), check_dtype=False)
+    except AssertionError:
+        return False
+    return True
+
+
+def build_dataset(raw_df: pd.DataFrame) -> tuple:
+    """
+    Очищает и проверяет набор, делит его на выборки и преобразует признаки.
 
     Для стандартного набора BankChurners используются сохранённые индексы
-    разбиения (data/split_indices.json), для другого набора разбиение
+    разбиения (data/split_indices.json), для любого другого набора разбиение
     выполняется заново с тем же random_state. Признаки преобразуются
     сохранённым преобразователем preprocessor.joblib.
 
+    :return: (очищенный набор, подготовленные выборки, признак стандартного набора)
+    :raises DataLoadError: если набор нельзя использовать (текст на русском)
+    """
+    try:
+        clean = data_module.prepare_dataset(raw_df)
+        clean = prep.check_training_data(clean)
+        is_reference = prep.SPLIT_FILE.exists() and is_reference_dataset(clean)
+        split = prep.load_split_indices() if is_reference else prep.split_dataset(clean)
+        preprocessor = prep.load_preprocessor() if prep.PREPROCESSOR_FILE.exists() else None
+        prepared = prep.prepare_data(clean, split=split, preprocessor=preprocessor)
+    except DataLoadError:
+        raise
+    except (ValueError, KeyError, TypeError) as exc:
+        raise DataLoadError(f"Набор не удалось подготовить к обучению: {exc}") from exc
+    return clean, prepared, is_reference
+
+
+def set_dataset(state: AppState, raw_df: pd.DataFrame, source: str) -> str:
+    """
+    Подготавливает набор (см. build_dataset) и запоминает его в состоянии.
+
+    Состояние меняется только после успешной подготовки: при ошибке
+    ранее загруженный набор остаётся в силе.
+
     :return: текст сводки о наборе для вывода в интерфейсе
     """
-    clean = data_module.prepare_dataset(raw_df)
-    split = None
-    if prep.SPLIT_FILE.exists():
-        saved = prep.load_split_indices()
-        # Сохранённое разбиение подходит, только если число строк совпадает
-        if sum(len(v) for v in saved.values()) == len(clean):
-            split = saved
-    if split is None:
-        split = prep.split_dataset(clean)
-    preprocessor = prep.load_preprocessor() if prep.PREPROCESSOR_FILE.exists() else None
+    clean, prepared, is_reference = build_dataset(raw_df)
     state.raw_df, state.clean_df, state.source = raw_df, clean, source
-    state.prepared = prep.prepare_data(clean, split=split, preprocessor=preprocessor)
+    state.prepared = prepared
+    split = prepared["split"]
     churn = clean[data_module.TARGET_COLUMN].mean()
     sizes = ", ".join(f"{name} — {len(idx)}" for name, idx in
                       zip(("обучение", "проверка", "тест"), (split["train"], split["valid"], split["test"])))
+    split_note = ("сохранённое разбиение из data/split_indices.json" if is_reference
+                  else "новое разбиение этого набора (random_state = 42)")
     return (f"**Набор загружен.** Источник: {source}.\n\n"
             f"Строк: {len(raw_df)}, столбцов: {raw_df.shape[1]}. Доля ушедших клиентов: {churn:.1%}.\n\n"
-            f"Выборки (60/20/20): {sizes}.")
+            f"Выборки (60/20/20): {sizes}; {split_note}.")
 
 
 def _load_and_show(state: AppState, loader, *args):
@@ -143,7 +192,7 @@ def _load_and_show(state: AppState, loader, *args):
     try:
         raw_df, source = loader(*args)
         summary = set_dataset(state, raw_df, source)
-    except DataLoadError as exc:
+    except (DataLoadError, ValueError) as exc:
         # Ошибку показываем всплывающим сообщением и в поле статуса
         warn(str(exc))
         return state, f"**Ошибка:** {exc}", gr.update()
@@ -321,7 +370,7 @@ def on_train(model_kind: str, epochs, learning_rate, improved: bool, state: AppS
     metrics = ev.compute_metrics(prepared["y_valid"], state.model.predict_proba(prepared["X_valid"]),
                                  state.model.threshold)
     table = pd.DataFrame({"Метрика": [ev.METRIC_NAMES_RU[k] for k in metrics],
-                          "Проверочная выборка": [round(v, 4) for v in metrics.values()]})
+                          "Проверочная выборка": [ev.format_metric(v) for v in metrics.values()]})
     return state, "\n".join(log_lines), figure, table
 
 
@@ -676,20 +725,39 @@ def build_prediction_tab(state: gr.State):
 # ---------------------------------------------------------------------------
 
 
+def comparison_data() -> dict:
+    """
+    Тестовая выборка для сравнения моделей: локальная копия BankChurners,
+    сохранённое разбиение и сохранённый преобразователь признаков.
+
+    :raises DataLoadError: если нет набора, файла разбиения или преобразователя
+    """
+    if "prepared" not in _REFERENCE_CACHE:
+        clean = reference_dataset()
+        if clean is None:
+            raise DataLoadError("Нет локальной копии набора data/BankChurners.csv.")
+        if not prep.SPLIT_FILE.exists():
+            raise DataLoadError("Нет файла разбиения data/split_indices.json.")
+        _REFERENCE_CACHE["prepared"] = prep.prepare_data(
+            clean, split=prep.load_split_indices(), preprocessor=prep.load_preprocessor())
+    return _REFERENCE_CACHE["prepared"]
+
+
 def on_compare(builtin_choices, uploaded_files, include_current: bool, state: AppState):
     """
     Кнопка «Сравнить модели»: метрики выбранных моделей на тестовой выборке.
 
-    Если набор не загружен, используется локальная копия BankChurners и
-    сохранённое разбиение на выборки.
+    Сравнение всегда выполняется на одной и той же тестовой выборке
+    стандартного набора BankChurners (индексы из data/split_indices.json),
+    независимо от набора, загруженного на вкладке «Данные». Так ни одна из
+    встроенных моделей не оценивается на клиентах, на которых она обучалась.
 
     :return: таблица метрик, диаграмма, путь к CSV-файлу, сводка
     """
-    if state.prepared is None:
-        try:
-            set_dataset(state, data_module.load_local(), "локальный файл data/BankChurners.csv")
-        except DataLoadError as exc:
-            raise fail(str(exc)) from exc
+    try:
+        prepared = comparison_data()
+    except DataLoadError as exc:
+        raise fail(str(exc)) from exc
     entries = []
     for choice in builtin_choices or []:
         entries.append((choice, models.load_model(BUILTIN_MODELS[choice])))
@@ -703,7 +771,6 @@ def on_compare(builtin_choices, uploaded_files, include_current: bool, state: Ap
         entries.append((f"Текущая: {state.model.name}", state.model))
     if not entries:
         raise fail("Выберите хотя бы одну модель для сравнения.")
-    prepared = state.prepared
     table = ev.compare_models(entries, prepared["X_test"], prepared["y_test"])
     figure = viz.plot_model_comparison(table)
     # ROC-кривые всех моделей и кривая охвата для лучшей по ROC-AUC модели
@@ -712,14 +779,16 @@ def on_compare(builtin_choices, uploaded_files, include_current: bool, state: Ap
         probabilities = loaded.predict_proba(prepared["X_test"])
         auc = ev.compute_metrics(prepared["y_test"], probabilities)["roc_auc"]
         curves[name] = (*ev.roc_points(prepared["y_test"], probabilities), auc)
-        if auc > best_auc:
+        if best_entry is None or auc > best_auc:
             best_auc, best_entry = auc, (name, probabilities)
     roc_figure = viz.plot_roc_curves(curves)
     lift = ev.lift_table(prepared["y_test"], best_entry[1])
     lift_figure = viz.plot_lift(lift, f"Охват ушедших: {best_entry[0]}")
     path = ev.save_comparison(table, output_path("сравнение_моделей.csv"))
     best = table.iloc[1:].sort_values("F1 (ушёл)", ascending=False).iloc[0]
-    summary = (f"Сравнение выполнено на тестовой выборке ({len(prepared['y_test'])} клиентов). "
+    summary = (f"Сравнение выполнено на тестовой выборке стандартного набора BankChurners "
+               f"({len(prepared['y_test'])} клиентов, индексы из data/split_indices.json; "
+               f"набор с вкладки «Данные» здесь не используется). "
                f"Лучшая модель по F1: **{best['Модель']}** (F1 = {best['F1 (ушёл)']:.3f}). "
                f"Таблица сохранена в файл **{path.name}**.")
     summary += (f" Если обзвонить 20% клиентов с наибольшим риском по лучшей модели, "
@@ -730,7 +799,7 @@ def on_compare(builtin_choices, uploaded_files, include_current: bool, state: Ap
 def build_comparison_tab(state: gr.State):
     """Вкладка «Сравнение»: метрики нескольких моделей, таблица и диаграмма."""
     with gr.Tab("Сравнение"):
-        gr.Markdown("### Сравнение моделей на тестовой выборке")
+        gr.Markdown("### Сравнение моделей на тестовой выборке стандартного набора BankChurners")
         builtin = gr.CheckboxGroup(list(BUILTIN_MODELS), value=list(BUILTIN_MODELS),
                                    label="Модели из репозитория")
         uploaded = gr.File(label="Дополнительные файлы моделей (.pt, .joblib)", file_count="multiple",

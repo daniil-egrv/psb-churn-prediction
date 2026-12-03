@@ -89,6 +89,30 @@ CATEGORICAL_FEATURES = list(CATEGORY_VALUES)
 # Полный список признаков модели в фиксированном порядке
 MODEL_FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
 
+# Допустимые границы числовых признаков (включительно); None — без границы.
+# Возраст держателя карты — от 18 до 100 лет, количества и суммы не могут быть
+# отрицательными, число месяцев за год — не больше 12, коэффициент загрузки
+# кредитного лимита — доля от 0 до 1.
+NUMERIC_RANGES = {
+    "Customer_Age": (18, 100),
+    "Dependent_count": (0, None),
+    "Total_Relationship_Count": (0, None),
+    "Months_Inactive_12_mon": (0, 12),
+    "Contacts_Count_12_mon": (0, None),
+    "Credit_Limit": (0, None),
+    "Total_Revolving_Bal": (0, None),
+    "Total_Amt_Chng_Q4_Q1": (0, None),
+    "Total_Trans_Amt": (0, None),
+    "Total_Trans_Ct": (0, None),
+    "Total_Ct_Chng_Q4_Q1": (0, None),
+    "Avg_Utilization_Ratio": (0, 1),
+}
+
+# Минимальный размер набора для обучения: чтобы стратифицированное разбиение
+# 60/20/20 было возможно, в каждом классе должно быть не меньше 10 клиентов
+MIN_TRAIN_ROWS = 50
+MIN_CLASS_ROWS = 10
+
 
 # ---------------------------------------------------------------------------
 # Разбиение на выборки
@@ -269,6 +293,17 @@ def load_preprocessor(path=PREPROCESSOR_FILE) -> ColumnTransformer:
 # ---------------------------------------------------------------------------
 
 
+def describe_range(low, high) -> str:
+    """Текст допустимого диапазона для сообщения об ошибке."""
+    def fmt(value):
+        return f"{value:g}"
+    if high is None:
+        return f"не меньше {fmt(low)}"
+    if low is None:
+        return f"не больше {fmt(high)}"
+    return f"от {fmt(low)} до {fmt(high)}"
+
+
 def validate_client_data(df: pd.DataFrame) -> pd.DataFrame:
     """
     Проверяет таблицу клиентов перед прогнозом и приводит типы.
@@ -293,14 +328,32 @@ def validate_client_data(df: pd.DataFrame) -> pd.DataFrame:
     for col in NUMERIC_FEATURES:
         as_text = result[col].astype(str).str.strip().str.replace(",", ".", regex=False)
         converted = pd.to_numeric(as_text, errors="coerce")
-        bad_rows = converted.isna()
-        if bad_rows.any():
-            row = int(np.flatnonzero(bad_rows.to_numpy())[0]) + 1
+        # Пустые значения и текст числом не считаются, бесконечность (inf) — тоже
+        not_number = converted.isna().to_numpy()
+        infinite = ~not_number & ~np.isfinite(converted.fillna(0).to_numpy(dtype=float))
+        for bad_rows, expected in ((not_number, "число"), (infinite, "конечное число")):
+            if bad_rows.any():
+                row = int(np.flatnonzero(bad_rows)[0]) + 1
+                value = df[col].iloc[row - 1]
+                raise DataLoadError(
+                    f"В поле «{field_name(col)}» (строка {row}) должно быть {expected}, "
+                    f"а указано «{value}»."
+                )
+        converted = converted.astype(float)
+        low, high = NUMERIC_RANGES[col]
+        out_of_range = np.zeros(len(converted), dtype=bool)
+        if low is not None:
+            out_of_range |= converted.to_numpy() < low
+        if high is not None:
+            out_of_range |= converted.to_numpy() > high
+        if out_of_range.any():
+            row = int(np.flatnonzero(out_of_range)[0]) + 1
             value = df[col].iloc[row - 1]
             raise DataLoadError(
-                f"В поле «{field_name(col)}» (строка {row}) должно быть число, а указано «{value}»."
+                f"В поле «{field_name(col)}» (строка {row}) значение «{value}» вне допустимого "
+                f"диапазона: {describe_range(low, high)}."
             )
-        result[col] = converted.astype(float)
+        result[col] = converted
     # Категориальные поля: значение должно входить в известный список
     for col, allowed in CATEGORY_VALUES.items():
         values = result[col].astype(str).str.strip()
@@ -344,6 +397,37 @@ def make_dataloader(
     return DataLoader(
         to_tensor_dataset(x, y), batch_size=batch_size, shuffle=shuffle, generator=generator
     )
+
+
+def check_training_data(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Проверяет очищенный набор перед разбиением и обучением.
+
+    Признаки проверяются так же, как данные клиентов перед прогнозом (числа,
+    конечные значения, диапазоны, известные категории). Дополнительно
+    проверяется, что в наборе достаточно строк и есть оба класса.
+
+    :param df: очищенный набор (результат data.prepare_dataset)
+    :return: тот же набор с признаками, приведёнными к нужным типам
+    :raises DataLoadError: с описанием проблемы на русском языке
+    """
+    features = validate_client_data(df)
+    features.index = df.index
+    result = df.copy()
+    result[MODEL_FEATURES] = features
+    if len(result) < MIN_TRAIN_ROWS:
+        raise DataLoadError(
+            f"В наборе {len(result)} строк. Для разбиения на обучающую, проверочную "
+            f"и тестовую выборки нужно не меньше {MIN_TRAIN_ROWS} строк."
+        )
+    counts = result[TARGET_COLUMN].value_counts()
+    for label, name in ((0, "оставшихся"), (1, "ушедших")):
+        if counts.get(label, 0) < MIN_CLASS_ROWS:
+            raise DataLoadError(
+                f"В наборе {counts.get(label, 0)} {name} клиентов. Для обучения и проверки "
+                f"нужно не меньше {MIN_CLASS_ROWS} клиентов каждого класса."
+            )
+    return result
 
 
 def prepare_data(df: pd.DataFrame, split: dict | None = None, preprocessor=None) -> dict:
