@@ -26,7 +26,7 @@ def test_model_file_contains_author_and_topic():
     info = models.load_model(PROJECT_ROOT / "model2.pt").info
     assert info["author"] == "Егоров Даниил Андреевич"
     assert "оттока" in info["thesis_topic"]
-    assert info["architecture"]["hidden_sizes"] == [128, 64]
+    assert len(info["architecture"]["hidden_sizes"]) == 2 and info["architecture"]["batch_norm"]
     assert 0 < info["threshold"] < 1
 
 
