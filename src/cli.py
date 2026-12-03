@@ -56,7 +56,7 @@ def command_train(args) -> int:
     prepared = pipeline.load_prepared_data()
     log = print if args.verbose else (lambda message: None)
     if args.kind == "mlp":
-        params = dict(pipeline.MODEL2_PARAMS) if args.improved else dict(pipeline.MODEL1_PARAMS)
+        params = pipeline.model2_params() if args.improved else dict(pipeline.MODEL1_PARAMS)
         if args.epochs:
             params["epochs"] = args.epochs
         if args.lr:

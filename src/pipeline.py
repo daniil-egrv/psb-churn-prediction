@@ -11,7 +11,8 @@ import numpy as np
 
 from src import data, evaluation, models, preprocessing, training
 
-# Параметры моделей — те же, что в research.ipynb
+# Параметры моделей — те же, что в research.ipynb (MODEL2_PARAMS — значение по
+# умолчанию, фактические параметры model2.pt читаются из файла модели)
 MODEL1_PARAMS = dict(epochs=40, learning_rate=1e-3, hidden_sizes=(64, 32))
 MODEL2_PARAMS = dict(epochs=150, learning_rate=1e-3, hidden_sizes=(128, 64), dropout=0.3,
                      batch_norm=True, pos_weight="sqrt", early_stopping_patience=20,
@@ -24,6 +25,17 @@ MODEL_FILES = {
     "model2.pt": data.PROJECT_ROOT / "model2.pt",
     "model3.joblib": data.PROJECT_ROOT / "model3.joblib",
 }
+
+
+def model2_params() -> dict:
+    """Параметры обучения улучшенной нейросети, сохранённые в model2.pt."""
+    extra = models.load_model(MODEL_FILES["model2.pt"]).info.get("extra", {})
+    keys = ("epochs", "learning_rate", "hidden_sizes", "dropout", "batch_norm", "pos_weight",
+            "early_stopping_patience", "monitor")
+    params = {key: extra[key] for key in keys if key in extra}
+    if "hidden_sizes" in params:
+        params["hidden_sizes"] = tuple(params["hidden_sizes"])
+    return params or dict(MODEL2_PARAMS)
 
 
 def load_prepared_data() -> dict:
@@ -44,7 +56,9 @@ def retrain_all(prepared: dict, log=print) -> dict:
     model1, _, _ = training.train_mlp(prepared, log=quiet, **MODEL1_PARAMS)
     results["model1.pt"] = (model1.predict_proba(prepared["X_test"]).numpy(), 0.5)
     log("model1.pt переобучена")
-    model2, _, _ = training.train_mlp(prepared, log=quiet, **MODEL2_PARAMS)
+    # Параметры улучшенной нейросети берутся из файла model2.pt: конфигурация
+    # выбирается в research.ipynb на том компьютере, где обучалась модель
+    model2, _, _ = training.train_mlp(prepared, log=quiet, **model2_params())
     valid_proba = model2.predict_proba(prepared["X_valid"]).numpy()
     threshold2, _, _ = evaluation.find_best_threshold(prepared["y_valid"], valid_proba)
     results["model2.pt"] = (model2.predict_proba(prepared["X_test"]).numpy(), threshold2)

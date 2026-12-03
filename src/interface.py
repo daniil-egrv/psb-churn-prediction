@@ -14,6 +14,7 @@ import pandas as pd
 from src import data as data_module
 from src import evaluation as ev
 from src import models
+from src import pipeline
 from src import preprocessing as prep
 from src import training
 from src import visualization as viz
@@ -290,8 +291,11 @@ def on_train(model_kind: str, epochs, learning_rate, improved: bool, state: AppS
         params = dict(epochs=epochs, learning_rate=learning_rate)
         if improved:
             # Параметры улучшенной нейросети (как у model2.pt)
-            params.update(hidden_sizes=(128, 64), dropout=0.3, batch_norm=True, pos_weight="sqrt",
-                          early_stopping_patience=20, monitor="valid_f1")
+            # Параметры улучшенной нейросети — те же, что у model2.pt
+            improved_params = pipeline.model2_params()
+            improved_params.pop("epochs", None)
+            improved_params.pop("learning_rate", None)
+            params.update(improved_params)
         net, history, train_time = training.train_mlp(prepared, log=log_lines.append, **params)
         threshold = 0.5
         if improved:
@@ -343,7 +347,7 @@ def build_training_tab(state: gr.State):
         gr.Markdown("### Обучение модели на загруженном наборе")
         with gr.Row():
             model_kind = gr.Radio([MODEL_MLP, MODEL_GB], value=MODEL_MLP, label="Модель")
-            improved = gr.Checkbox(value=True, label="Улучшенная нейросеть: слои 128-64, Dropout, "
+            improved = gr.Checkbox(value=True, label="Улучшенная нейросеть (параметры model2.pt): Dropout, "
                                                     "BatchNorm, вес класса, ранняя остановка, подбор порога")
         with gr.Row():
             epochs = gr.Slider(1, MAX_EPOCHS, value=150, step=1,

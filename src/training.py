@@ -220,3 +220,49 @@ def gradient_boosting_history(model, prepared: dict, step: int = 1) -> dict:
         history["train_f1"].append(stages[iteration]["train"][1])
         history["valid_f1"].append(stages[iteration]["valid"][1])
     return history
+
+
+# Варианты улучшенной нейросети для выбора (все с BatchNorm, ранней остановкой
+# по F1 на проверке и подбором порога). Выбор делается по среднему F1 на
+# проверочной выборке за несколько запусков с разными random_state, потому что
+# результат одной нейросети заметно зависит от начальных весов.
+MODEL2_CANDIDATES = {
+    "64-32, без Dropout и веса класса": dict(hidden_sizes=(64, 32)),
+    "128-64, Dropout 0,3, вес класса 5,2": dict(hidden_sizes=(128, 64), dropout=0.3, pos_weight="auto"),
+    "128-64, Dropout 0,3, вес класса √5,2": dict(hidden_sizes=(128, 64), dropout=0.3, pos_weight="sqrt"),
+    "256-128, Dropout 0,3, вес класса √5,2": dict(hidden_sizes=(256, 128), dropout=0.3, pos_weight="sqrt"),
+    "256-128, Dropout 0,3, вес √5,2, остановка по потерям":
+        dict(hidden_sizes=(256, 128), dropout=0.3, pos_weight="sqrt", monitor="valid_loss"),
+}
+MODEL2_COMMON = dict(epochs=150, learning_rate=1e-3, batch_norm=True,
+                     early_stopping_patience=20, monitor="valid_f1")
+SELECTION_SEEDS = (42, 1, 7)
+
+
+def select_model2_config(prepared: dict, candidates=None, seeds=SELECTION_SEEDS, log=print):
+    """
+    Выбирает конфигурацию улучшенной нейросети по среднему F1 на проверочной
+    выборке (с подобранным порогом) за несколько запусков. Тестовая выборка
+    в выборе не участвует.
+
+    :return: (параметры лучшей конфигурации, таблица результатов)
+    """
+    import pandas as pd
+
+    from src.evaluation import find_best_threshold
+
+    candidates = candidates or MODEL2_CANDIDATES
+    rows = []
+    for name, params in candidates.items():
+        full = {**MODEL2_COMMON, **params}
+        scores = []
+        for seed in seeds:
+            net, _, _ = train_mlp(prepared, seed=seed, log=lambda message: None, **full)
+            valid_proba = net.predict_proba(prepared["X_valid"]).numpy()
+            scores.append(find_best_threshold(prepared["y_valid"], valid_proba)[1])
+        rows.append({"Вариант": name, **{f"F1, seed {s}": round(v, 4) for s, v in zip(seeds, scores)},
+                     "Средний F1 на проверке": round(float(np.mean(scores)), 4)})
+        log(f"{name}: средний F1 на проверке {np.mean(scores):.4f}")
+    table = pd.DataFrame(rows).sort_values("Средний F1 на проверке", ascending=False).reset_index(drop=True)
+    best_name = table.loc[0, "Вариант"]
+    return {**MODEL2_COMMON, **candidates[best_name]}, table
