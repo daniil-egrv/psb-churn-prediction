@@ -69,13 +69,22 @@ def compute_metrics(y_true, y_prob, threshold: float = DEFAULT_THRESHOLD) -> dic
         "recall": recall_score(y_true, y_pred, zero_division=0),
         "precision": precision_score(y_true, y_pred, zero_division=0),
     }
-    # ROC-AUC не определена, если в выборке только один класс
-    # или все вероятности одинаковые (как у базовой линии)
-    if len(np.unique(y_true)) < 2 or np.allclose(y_prob, y_prob[0]):
-        metrics["roc_auc"] = 0.5
+    # ROC-AUC считается всегда. Если в выборке только один класс, метрика
+    # не определена (NaN); при выводе она показывается как «не определена».
+    # Одинаковые вероятности для всех клиентов (базовая линия) дают
+    # законное значение 0.5: модель не различает классы.
+    if len(np.unique(y_true)) < 2:
+        metrics["roc_auc"] = float("nan")
     else:
         metrics["roc_auc"] = roc_auc_score(y_true, y_prob)
     return {name: float(value) for name, value in metrics.items()}
+
+
+def format_metric(value, digits: int = 4) -> str:
+    """Значение метрики для вывода: число или «не определена» для NaN."""
+    if value is None or not np.isfinite(value):
+        return "не определена"
+    return f"{value:.{digits}f}"
 
 
 def get_confusion_matrix(y_true, y_prob, threshold: float = DEFAULT_THRESHOLD) -> np.ndarray:
