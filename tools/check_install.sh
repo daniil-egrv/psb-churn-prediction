@@ -31,7 +31,9 @@ PY=${PYTHON:-python3}
   echo "4. Воспроизводимость метрик моделей из репозитория"
   venv_check/bin/python -m src.pipeline 2>&1 | tail -17 | sed 's/^/   /'
   echo "5. Выполнение research.ipynb целиком (копия research_check.ipynb)"
-  cp model1.pt model2.pt model3.joblib preprocessor.joblib /tmp/ 2>/dev/null
+  # Копия моделей, таблиц и разбиения: после проверки всё возвращается как было
+  BACKUP=$(mktemp -d)
+  cp -R model1.pt model2.pt model3.joblib preprocessor.joblib results data/split_indices.json "$BACKUP"/
   s=$(date +%s); venv_check/bin/jupyter nbconvert --to notebook --execute research.ipynb \
       --output research_check.ipynb > /tmp/nb_check.log 2>&1
   echo "   код завершения: $?, время: $(( $(date +%s) - s )) с"
@@ -48,8 +50,9 @@ PYEOF
   echo "   Метрики на тесте после обучения на этом компьютере:"
   sed 's/^/   /' results/comparison.csv
   # Возвращаем модели и таблицы из репозитория, чтобы не смешивать результаты
-  cp /tmp/model1.pt /tmp/model2.pt /tmp/model3.joblib /tmp/preprocessor.joblib . 2>/dev/null
-  git checkout -- results/ data/split_indices.json 2>/dev/null
+  cp "$BACKUP"/model1.pt "$BACKUP"/model2.pt "$BACKUP"/model3.joblib "$BACKUP"/preprocessor.joblib .
+  cp "$BACKUP"/split_indices.json data/
+  rm -rf results && cp -R "$BACKUP"/results results && rm -rf "$BACKUP"
   rm -f research_check.ipynb
   echo "6. Запуск приложения python main.py"
   venv_check/bin/python main.py > /tmp/main_check.log 2>&1 &

@@ -62,8 +62,12 @@ class AppState:
         self.clean_df = None        # очищенный набор (после prepare_dataset)
         self.source = ""            # описание источника данных
         self.prepared = None        # выборки после preprocessing.prepare_data
+        self.is_reference = False   # загружен ли стандартный набор BankChurners
         self.model = None           # текущая модель (models.LoadedModel)
         self.last_history = None    # история последнего обучения
+        # Тестовая выборка набора, на котором обучена текущая модель
+        # (заполняется только при обучении в приложении на своём наборе)
+        self.model_test = None
 
     def require_data(self):
         """Проверяет, что набор данных загружен, иначе выводит ошибку на русском."""
@@ -175,7 +179,7 @@ def set_dataset(state: AppState, raw_df: pd.DataFrame, source: str) -> str:
     """
     clean, prepared, is_reference = build_dataset(raw_df)
     state.raw_df, state.clean_df, state.source = raw_df, clean, source
-    state.prepared = prepared
+    state.prepared, state.is_reference = prepared, is_reference
     split = prepared["split"]
     churn = clean[data_module.TARGET_COLUMN].mean()
     sizes = ", ".join(f"{name} — {len(idx)}" for name, idx in
@@ -306,6 +310,16 @@ MAX_EPOCHS = 500
 MIN_LEARNING_RATE, MAX_LEARNING_RATE = 1e-5, 1.0
 
 
+def dataset_info(state: AppState) -> dict:
+    """Сведения о наборе обучения, которые сохраняются в файле модели."""
+    return {"standard_dataset": bool(state.is_reference), "dataset": state.source}
+
+
+def trained_on_other_data(loaded) -> bool:
+    """True, если в файле модели записано, что она обучена не на стандартном наборе."""
+    return loaded.info.get("extra", {}).get("standard_dataset") is False
+
+
 def check_training_params(epochs, learning_rate) -> tuple[int, float]:
     """
     Проверяет число эпох и скорость обучения, введённые пользователем.
@@ -353,16 +367,21 @@ def on_train(model_kind: str, epochs, learning_rate, improved: bool, state: AppS
             log_lines.append(f"Подобран порог решения по F1 на проверочной выборке: {threshold:.2f}")
         info = {"name": f"Нейросеть, обучена в приложении ({'улучшенная' if improved else 'первичная'})",
                 "architecture": net.config, "threshold": threshold, "author": AUTHOR,
-                "extra": {"training_time_sec": train_time, **{k: v for k, v in params.items()}}}
+                "extra": {"training_time_sec": train_time, **dataset_info(state),
+                          **{k: v for k, v in params.items()}}}
         state.model = models.LoadedModel(net, "mlp", info)
     else:
         booster, train_time = training.train_gradient_boosting(
             prepared, max_iter=epochs, learning_rate=learning_rate, log=log_lines.append)
         history = training.gradient_boosting_history(booster, prepared)
         info = {"name": "Градиентный бустинг, обучен в приложении", "threshold": 0.5, "author": AUTHOR,
-                "extra": {"training_time_sec": train_time, "max_iter": epochs, "learning_rate": learning_rate}}
+                "extra": {"training_time_sec": train_time, "max_iter": epochs, "learning_rate": learning_rate,
+                          **dataset_info(state)}}
         state.model = models.LoadedModel(booster, "sklearn", info)
     state.last_history = history
+    # Модель, обученную на своём наборе, сравниваем на тесте этого же набора
+    state.model_test = (None if state.is_reference
+                        else (prepared["X_test"], prepared["y_test"], state.source))
     progress(1, desc="Готово")
     log_lines.append(f"Время обучения: {train_time:.1f} с")
     x_label = "Эпоха" if model_kind == MODEL_MLP else "Итерация (число деревьев)"
@@ -459,6 +478,7 @@ def activate_model(state: AppState, path) -> str:
         raise fail(f"Модель ожидает {n_inputs} признаков, а сервис готовит {EXPECTED_INPUTS}. "
                        "Файл обучен на другом наборе признаков.")
     state.model = loaded
+    state.model_test = None
     return loaded.describe()
 
 
@@ -544,16 +564,8 @@ DEFAULT_CLIENT = {
 }
 
 # Русские подписи значений категориальных признаков в выпадающих списках
-CATEGORY_LABELS_RU = {
-    "F": "женский", "M": "мужской",
-    "Uneducated": "без образования", "High School": "среднее", "College": "колледж",
-    "Graduate": "высшее", "Post-Graduate": "магистратура", "Doctorate": "учёная степень",
-    "Single": "холост / не замужем", "Married": "в браке", "Divorced": "в разводе",
-    "Less than $40K": "менее $40 тыс.", "$40K - $60K": "$40–60 тыс.", "$60K - $80K": "$60–80 тыс.",
-    "$80K - $120K": "$80–120 тыс.", "$120K +": "более $120 тыс.",
-    "Blue": "Blue", "Silver": "Silver", "Gold": "Gold", "Platinum": "Platinum",
-    "Unknown": "нет сведений",
-}
+# Русские подписи значений категорий (хранятся в src/data.py)
+CATEGORY_LABELS_RU = data_module.CATEGORY_LABELS_RU
 
 
 def current_preprocessor(state: AppState):
@@ -767,32 +779,62 @@ def on_compare(builtin_choices, uploaded_files, include_current: bool, state: Ap
             entries.append((path.name, models.load_model(path)))
         except models.ModelLoadError as exc:
             raise fail(str(exc)) from exc
+    notes = []
+    own_test_entry = None
     if include_current and state.model is not None:
-        entries.append((f"Текущая: {state.model.name}", state.model))
-    if not entries:
+        name = f"Текущая: {state.model.name}"
+        if state.model_test is not None:
+            # Модель обучена на своём наборе: тест BankChurners может пересекаться
+            # с её обучающими строками, поэтому считаем её метрики на тесте её набора
+            own_test_entry = (name, state.model)
+        else:
+            entries.append((name, state.model))
+    if not entries and own_test_entry is None:
         raise fail("Выберите хотя бы одну модель для сравнения.")
-    table = ev.compare_models(entries, prepared["X_test"], prepared["y_test"])
-    figure = viz.plot_model_comparison(table)
-    # ROC-кривые всех моделей и кривая охвата для лучшей по ROC-AUC модели
-    curves, best_auc, best_entry = {}, -1.0, None
     for name, loaded in entries:
-        probabilities = loaded.predict_proba(prepared["X_test"])
-        auc = ev.compute_metrics(prepared["y_test"], probabilities)["roc_auc"]
-        curves[name] = (*ev.roc_points(prepared["y_test"], probabilities), auc)
-        if best_entry is None or auc > best_auc:
-            best_auc, best_entry = auc, (name, probabilities)
-    roc_figure = viz.plot_roc_curves(curves)
-    lift = ev.lift_table(prepared["y_test"], best_entry[1])
-    lift_figure = viz.plot_lift(lift, f"Охват ушедших: {best_entry[0]}")
-    path = ev.save_comparison(table, output_path("сравнение_моделей.csv"))
-    best = table.iloc[1:].sort_values("F1 (ушёл)", ascending=False).iloc[0]
+        if trained_on_other_data(loaded):
+            notes.append(f"Модель «{name}» обучена не на стандартном наборе "
+                         f"({loaded.info['extra'].get('dataset', 'источник не указан')}): её обучающие "
+                         "клиенты могут входить в тестовую выборку, метрики могут быть завышены.")
+    table = ev.compare_models(entries, prepared["X_test"], prepared["y_test"])
+    if own_test_entry is not None:
+        x_own, y_own, source = state.model_test
+        own_row = ev.compare_models([own_test_entry], x_own, y_own, include_baseline=False)
+        own_row["Модель"] = own_row["Модель"] + f" (тест своего набора, {len(y_own)} кл.)"
+        table = pd.concat([table, own_row], ignore_index=True)
+        notes.append(f"Текущая модель обучена на наборе «{source}», поэтому её метрики посчитаны на "
+                     f"тестовой выборке этого набора ({len(y_own)} клиентов) и напрямую с остальными "
+                     "моделями не сравнимы; на ROC-кривых и в охвате она не показана.")
+    figure = viz.plot_model_comparison(table)
     summary = (f"Сравнение выполнено на тестовой выборке стандартного набора BankChurners "
                f"({len(prepared['y_test'])} клиентов, индексы из data/split_indices.json; "
-               f"набор с вкладки «Данные» здесь не используется). "
-               f"Лучшая модель по F1: **{best['Модель']}** (F1 = {best['F1 (ушёл)']:.3f}). "
-               f"Таблица сохранена в файл **{path.name}**.")
-    summary += (f" Если обзвонить 20% клиентов с наибольшим риском по лучшей модели, "
-                f"банк охватит **{lift['Охват ушедших, %'].iloc[1]:.0f}%** всех уходящих клиентов.")
+               f"набор с вкладки «Данные» здесь не используется).")
+    path = ev.save_comparison(table, output_path("сравнение_моделей.csv"))
+    roc_figure = lift = lift_figure = None
+    if entries:
+        # ROC-кривые всех моделей; охват ушедших — для модели с наибольшим ROC-AUC,
+        # потому что охват зависит только от того, как модель ранжирует клиентов по риску
+        curves, best_auc, best_entry = {}, -1.0, None
+        for name, loaded in entries:
+            probabilities = loaded.predict_proba(prepared["X_test"])
+            auc = ev.compute_metrics(prepared["y_test"], probabilities)["roc_auc"]
+            curves[name] = (*ev.roc_points(prepared["y_test"], probabilities), auc)
+            if best_entry is None or auc > best_auc:
+                best_auc, best_entry = auc, (name, probabilities)
+        roc_figure = viz.plot_roc_curves(curves)
+        lift = ev.lift_table(prepared["y_test"], best_entry[1])
+        lift_figure = viz.plot_lift(lift, f"Охват ушедших: {best_entry[0]} (наибольший ROC-AUC)")
+        standard_rows = table.iloc[1:len(entries) + 1]
+        best = standard_rows.sort_values("F1 (ушёл)", ascending=False).iloc[0]
+        summary += (f" Лучшая модель по главной метрике F1 (ушёл): **{best['Модель']}** "
+                    f"(F1 = {best['F1 (ушёл)']:.3f}). Охват ушедших рассчитан для модели с наибольшим "
+                    f"ROC-AUC — **{best_entry[0]}** (ROC-AUC = {best_auc:.3f}), так как охват зависит "
+                    f"от ранжирования клиентов по риску: если обзвонить 20% клиентов с наибольшим риском, "
+                    f"банк охватит **{lift['Охват ушедших, %'].iloc[1]:.0f}%** всех уходящих клиентов.")
+    summary += f" Таблица сохранена в файл **{path.name}**."
+    if notes:
+        warn(" ".join(notes))
+        summary += "\n\n**Внимание.** " + " ".join(notes)
     return table, figure, str(path), summary, roc_figure, lift, lift_figure
 
 

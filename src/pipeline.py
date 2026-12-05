@@ -7,6 +7,8 @@
 Запуск из командной строки: python -m src.pipeline
 """
 
+import sys
+
 import numpy as np
 
 from src import data, evaluation, models, preprocessing, training
@@ -97,7 +99,13 @@ def check_reproducibility(prepared: dict | None = None, tolerance: float = 1e-4,
     return pd.DataFrame(rows), all_match
 
 
-if __name__ == "__main__":
+def main() -> int:
+    """Проверка воспроизводимости из командной строки: код 0 — совпадают, 1 — есть расхождения."""
     table, ok = check_reproducibility()
     print(table.to_string(index=False))
     print("Метрики совпадают с сохранёнными моделями." if ok else "ВНИМАНИЕ: есть расхождения метрик.")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
