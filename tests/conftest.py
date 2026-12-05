@@ -46,3 +46,11 @@ def clients_csv(tmp_path, raw_df):
     path = tmp_path / "clients.csv"
     raw_df.sample(15, random_state=0).to_csv(path, index=False)
     return path
+
+
+@pytest.fixture(autouse=True)
+def close_figures():
+    """Закрывает рисунки matplotlib после каждого теста, чтобы не копить их в памяти."""
+    yield
+    import matplotlib.pyplot as plt
+    plt.close("all")

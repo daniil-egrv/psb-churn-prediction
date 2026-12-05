@@ -32,7 +32,7 @@ def test_full_scenario(tmp_path, monkeypatch, clients_csv):
     # 2. Обучение градиентного бустинга и сохранение модели в файл
     state, log, figure, metrics = ui.on_train(ui.MODEL_GB, 50, 0.1, False, state, progress=no_progress)
     assert "Время обучения" in log and figure is not None
-    assert float(metrics.loc[metrics["Метрика"] == "Accuracy", "Проверочная выборка"].iloc[0]) >= 0.7
+    assert float(metrics.loc[metrics["Метрика"] == "Доля верных ответов", "Проверочная выборка"].iloc[0]) >= 0.7
     model_path, _ = ui.on_save_model("gb_test", state)
     assert model_path.endswith(".joblib")
 
@@ -59,7 +59,7 @@ def test_full_scenario(tmp_path, monkeypatch, clients_csv):
         list(ui.BUILTIN_MODELS), None, True, state)
     assert lift["Клиентов"].sum() == len(state.prepared["y_test"])
     assert len(comparison) == 5  # базовая линия + 3 модели + текущая
-    assert (comparison["Accuracy"] >= 0.7).iloc[1:].all()
+    assert (comparison["Доля верных ответов"] >= 0.7).iloc[1:].all()
     assert "Лучшая модель" in compare_summary
 
 

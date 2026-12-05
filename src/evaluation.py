@@ -31,7 +31,7 @@ DEFAULT_THRESHOLD = 0.5
 
 # Русские названия метрик для таблиц и графиков
 METRIC_NAMES_RU = {
-    "accuracy": "Accuracy",
+    "accuracy": "Доля верных ответов",
     "f1": "F1 (ушёл)",
     "recall": "Полнота (ушёл)",
     "precision": "Точность (ушёл)",
@@ -171,7 +171,7 @@ COMPARISON_COLUMNS = {
     "f1": "F1 (ушёл)",
     "recall": "Полнота (ушёл)",
     "precision": "Точность (ушёл)",
-    "accuracy": "Accuracy",
+    "accuracy": "Доля верных ответов",
     "roc_auc": "ROC-AUC",
     "threshold": "Порог",
     "training_time_sec": "Время обучения, с",

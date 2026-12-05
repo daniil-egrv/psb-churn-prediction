@@ -25,7 +25,7 @@ def test_cli_train_gb(tmp_path, capsys):
     """Команда train обучает бустинг и сохраняет его в файл."""
     output = tmp_path / "gb.joblib"
     assert cli.main(["train", "gb", "--epochs", "30", "-o", str(output)]) == 0
-    assert output.exists() and "Accuracy" in capsys.readouterr().out
+    assert output.exists() and "Доля верных ответов" in capsys.readouterr().out
 
 
 def test_cli_bad_model_file(tmp_path, capsys):

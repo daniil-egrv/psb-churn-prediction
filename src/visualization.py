@@ -28,6 +28,7 @@ FIGURES_DIR = Path(__file__).resolve().parent.parent / "results" / "figures"
 
 # Русские названия признаков (общие для графиков и сообщений об ошибках)
 FEATURE_NAMES_RU = data.FEATURE_NAMES_RU
+category_label = data.category_label
 
 # Подписи классов целевого признака
 CLASS_NAMES = {0: "Остался", 1: "Ушёл"}
@@ -145,7 +146,8 @@ def plot_categorical_churn(df: pd.DataFrame, columns, target="Attrition_Flag", p
     overall = df[target].mean()
     for ax, col in zip(axes, columns):
         rate = df.groupby(col)[target].mean().sort_values()
-        ax.barh(rate.index.astype(str), rate.values * 100, color=CLASS_COLORS[1])
+        labels = [category_label(value) for value in rate.index]
+        ax.barh(labels, rate.values * 100, color=CLASS_COLORS[1])
         # Пунктиром отмечаем среднюю долю оттока по всему набору
         ax.axvline(overall * 100, color="black", linestyle="--", label="Средняя доля")
         ax.set_title(ru(col), fontsize=10)
@@ -250,7 +252,7 @@ def plot_threshold_curve(table: pd.DataFrame, best_threshold: float, path=None):
 
 
 def plot_model_comparison(table: pd.DataFrame, path=None,
-                          metrics=("F1 (ушёл)", "Полнота (ушёл)", "Точность (ушёл)", "Accuracy", "ROC-AUC")):
+                          metrics=("F1 (ушёл)", "Полнота (ушёл)", "Точность (ушёл)", "Доля верных ответов", "ROC-AUC")):
     """
     Столбчатая диаграмма сравнения моделей по метрикам на тестовой выборке.
 
