@@ -31,8 +31,13 @@ def set_seed(seed: int = RANDOM_STATE) -> None:
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
-    # Детерминированные алгоритмы PyTorch (на процессоре это не замедляет обучение)
-    torch.use_deterministic_algorithms(True, warn_only=True)
+    # Детерминированные алгоритмы PyTorch: при недетерминированной операции
+    # будет ошибка, а не тихое расхождение результатов
+    torch.use_deterministic_algorithms(True)
+    # Один поток вычислений: при нескольких потоках порядок сложения частичных
+    # сумм может меняться от запуска к запуску, и веса сети немного расходятся.
+    # Сеть небольшая, поэтому обучение почти не замедляется.
+    torch.set_num_threads(1)
 
 
 def train_one_epoch(model, loader, loss_fn, optimizer) -> float:
@@ -120,8 +125,11 @@ def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
     set_seed(seed)
     model = ChurnMLP(prepared["X_train"].shape[1], hidden_sizes,
                      dropout=dropout, batch_norm=batch_norm)
+    # Неполный последний пакет отбрасывается (drop_last): пакет из одного клиента
+    # ломает BatchNorm. Если вся выборка меньше пакета, она идёт одним пакетом.
     loader = make_dataloader(prepared["X_train"], prepared["y_train"],
-                             batch_size=batch_size, shuffle=True, seed=seed)
+                             batch_size=batch_size, shuffle=True, seed=seed,
+                             drop_last=len(prepared["X_train"]) > batch_size)
     # BCEWithLogitsLoss = сигмоида + бинарная кросс-энтропия (BCE) в одной функции;
     # pos_weight усиливает штраф за ошибки на ушедших клиентах
     if pos_weight == "auto":

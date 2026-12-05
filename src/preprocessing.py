@@ -22,7 +22,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 import torch
 from torch.utils.data import DataLoader, TensorDataset
 
-from src.data import DATA_DIR, PROJECT_ROOT, TARGET_COLUMN, DataLoadError, field_name
+from src.data import DATA_DIR, PROJECT_ROOT, TARGET_COLUMN, DataLoadError, category_label, field_name
 
 # Фиксированное зерно генератора случайных чисел: при повторном запуске
 # разбиение и обучение дают те же результаты
@@ -361,7 +361,8 @@ def validate_client_data(df: pd.DataFrame) -> pd.DataFrame:
         if unknown:
             raise DataLoadError(
                 f"Неизвестное значение «{unknown[0]}» в поле «{field_name(col)}». "
-                f"Допустимые значения: {', '.join(allowed)}."
+                f"Допустимые значения: "
+                + ", ".join(f"{value} ({category_label(value)})" for value in allowed) + "."
             )
         result[col] = values
     return result.reset_index(drop=True)
@@ -385,17 +386,19 @@ def to_tensor_dataset(x: np.ndarray, y: np.ndarray) -> TensorDataset:
 
 def make_dataloader(
     x: np.ndarray, y: np.ndarray, batch_size: int = BATCH_SIZE,
-    shuffle: bool = False, seed: int = RANDOM_STATE,
+    shuffle: bool = False, seed: int = RANDOM_STATE, drop_last: bool = False,
 ) -> DataLoader:
     """
     Создаёт загрузчик DataLoader, который выдаёт данные пакетами.
 
     Для обучающей выборки пакеты перемешиваются (shuffle=True) с фиксированным
-    генератором, чтобы порядок был воспроизводимым.
+    генератором, чтобы порядок был воспроизводимым; drop_last=True отбрасывает
+    неполный последний пакет.
     """
     generator = torch.Generator().manual_seed(seed)
     return DataLoader(
-        to_tensor_dataset(x, y), batch_size=batch_size, shuffle=shuffle, generator=generator
+        to_tensor_dataset(x, y), batch_size=batch_size, shuffle=shuffle, generator=generator,
+        drop_last=drop_last,
     )
 
 
