@@ -7,6 +7,9 @@
 set -u
 cd "$(dirname "$0")/.."
 LOG=results/install_check_local.txt
+# Журнал пишется во временный файл вне папки results/: на шаге 5 эта папка
+# восстанавливается из резервной копии, и журнал внутри неё был бы затёрт
+TMP_LOG=$(mktemp)
 PY=${PYTHON:-python3}
 {
   echo "Инсталляционная проверка на компьютере автора"
@@ -59,6 +62,6 @@ PYEOF
   APP=$!; sleep 25
   echo "   ответ http://127.0.0.1:7860: HTTP $(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:7860/)"
   kill $APP 2>/dev/null
-} 2>&1 | tee "$LOG.tmp"
-mv "$LOG.tmp" "$LOG"
+} 2>&1 | tee "$TMP_LOG"
+mv "$TMP_LOG" "$LOG"
 echo "Журнал сохранён: $LOG"
