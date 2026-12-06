@@ -467,6 +467,9 @@ def prepare_data(df: pd.DataFrame, split: dict | None = None, preprocessor=None)
         split = load_split_indices() if SPLIT_FILE.exists() else split_dataset(df)
     frames = get_split_frames(df, split)
     if preprocessor is None:
+        # В каждой паре (X, y) под индексом 0 лежит таблица признаков X.
+        # Средние и стандартные отклонения считаем только по обучающим данным.
+        # Затем применяем те же значения к проверочной и тестовой выборкам.
         preprocessor = fit_preprocessor(frames["train"][0])
     prepared = {"preprocessor": preprocessor, "split": split,
                 "feature_names": get_feature_names(preprocessor)}

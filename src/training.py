@@ -164,6 +164,8 @@ def train_mlp(prepared: dict, epochs: int = DEFAULT_EPOCHS,
         improved = current < best_value if lower_is_better else current > best_value
         if improved:
             best_value, best_epoch, stale_epochs = current, epoch, 0
+            # Без копии содержимое сохранённых тензоров менялось бы вместе
+            # с весами сети. Тогда вернуться к лучшей эпохе уже не получится.
             best_state = copy.deepcopy(model.state_dict())
         else:
             stale_epochs += 1

@@ -353,8 +353,8 @@ def on_train(model_kind: str, epochs, learning_rate, improved: bool, state: AppS
     if model_kind == MODEL_MLP:
         params = dict(epochs=epochs, learning_rate=learning_rate)
         if improved:
-            # Параметры улучшенной нейросети (как у model2.pt)
-            # Параметры улучшенной нейросети — те же, что у model2.pt
+            # Из model2.pt берём настройки сети. Число эпох и скорость обучения
+            # пользователь задал в форме, поэтому убираем эти два ключа до update().
             improved_params = pipeline.model2_params()
             improved_params.pop("epochs", None)
             improved_params.pop("learning_rate", None)
@@ -593,6 +593,9 @@ def predict_table(state: AppState, clients: pd.DataFrame) -> pd.DataFrame:
         raise fail(str(exc)) from exc
     features = prep.transform_features(current_preprocessor(state), checked)
     probabilities = state.model.predict_proba(features)
+    # Сначала сравниваем с порогом, потом округляем для таблицы.
+    # Например, 0,62996 на экране превратится в 0,6300, хотя до порога 0,63
+    # немного не хватает. Если округлить раньше, решение изменится.
     decisions = probabilities >= state.model.threshold
     result = clients.copy()
     result["Вероятность ухода"] = probabilities.round(4)
@@ -760,10 +763,10 @@ def on_compare(builtin_choices, uploaded_files, include_current: bool, state: Ap
     """
     Кнопка «Сравнить модели»: метрики выбранных моделей на тестовой выборке.
 
-    Сравнение всегда выполняется на одной и той же тестовой выборке
-    стандартного набора BankChurners (индексы из data/split_indices.json),
-    независимо от набора, загруженного на вкладке «Данные». Так ни одна из
-    встроенных моделей не оценивается на клиентах, на которых она обучалась.
+    Встроенные модели сравниваем на одних и тех же клиентах из BankChurners.
+    Их индексы сохранены в data/split_indices.json. Если пользователь обучил
+    текущую модель на своём CSV, для неё берём тестовую часть этого CSV.
+    Результат показываем отдельной строкой, так как выборки разные.
 
     :return: таблица метрик, диаграмма, путь к CSV-файлу, сводка
     """

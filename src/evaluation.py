@@ -156,7 +156,9 @@ def find_best_threshold(y_true, y_prob, low: float = 0.05, high: float = 0.95,
         rows.append({"threshold": round(float(threshold), 2), "precision": metrics["precision"],
                      "recall": metrics["recall"], "f1": metrics["f1"]})
     table = pd.DataFrame(rows)
-    # При равных F1 берём порог, ближайший к 0.5 (более «нейтральный»)
+    # Несколько порогов могут дать одинаковый F1. Например, если между
+    # 0,61 и 0,62 нет прогнозов, сдвиг порога может не изменить ни одного решения.
+    # При равенстве выбираем порог, ближайший к стандартному значению 0,5.
     table["distance"] = (table["threshold"] - 0.5).abs()
     best = table.sort_values(["f1", "distance"], ascending=[False, True]).iloc[0]
     return float(best["threshold"]), float(best["f1"]), table.drop(columns="distance")
