@@ -189,14 +189,19 @@ def plot_training_history(history: dict, title: str = "", path=None, best_epoch=
     return _save(fig, path)
 
 
-def plot_loss_curve(history: dict, title: str = "Изменение функции потерь по эпохам", path=None):
-    """Один график потерь по эпохам (используется во вкладке «Обучение» приложения)."""
+def plot_loss_curve(history: dict, title: str = "Изменение функции потерь по эпохам", path=None,
+                    x_label: str = "Эпоха"):
+    """
+    Один график потерь по эпохам (используется во вкладке «Обучение» приложения).
+
+    :param x_label: подпись оси X: «Эпоха» для нейросети, число деревьев для бустинга
+    """
     fig, ax = plt.subplots(figsize=(7, 4))
     ax.plot(history["epoch"], history["train_loss"], marker="o", markersize=3, label="Обучающая выборка")
     if history.get("valid_loss"):
         ax.plot(history["epoch"], history["valid_loss"], marker="o", markersize=3, label="Проверочная выборка")
     ax.set_title(title)
-    ax.set_xlabel("Эпоха")
+    ax.set_xlabel(x_label)
     ax.set_ylabel("Потери")
     ax.grid(alpha=0.3)
     ax.legend()
@@ -211,7 +216,8 @@ def plot_confusion_matrix(matrix, title: str = "Матрица ошибок", pa
     Строки — истинный класс, столбцы — прогноз модели.
     """
     matrix = np.asarray(matrix)
-    fig, ax = plt.subplots(figsize=(5.2, 4.4))
+    # constrained_layout размещает шкалу цвета так, чтобы она не наезжала на заголовок
+    fig, ax = plt.subplots(figsize=(5.6, 4.6), layout="constrained")
     image = ax.imshow(matrix, cmap="Blues")
     labels = [CLASS_NAMES[0], CLASS_NAMES[1]]
     ax.set_xticks([0, 1])
@@ -229,9 +235,8 @@ def plot_confusion_matrix(matrix, title: str = "Матрица ошибок", pa
             color = "white" if matrix[i, j] > matrix.max() / 2 else "black"
             ax.text(j, i, f"{names[i][j]}\n{matrix[i, j]} ({matrix[i, j] / total:.1%})",
                     ha="center", va="center", color=color, fontsize=9)
-    fig.colorbar(image, ax=ax, label="Количество клиентов")
-    ax.set_title(title)
-    fig.tight_layout()
+    fig.colorbar(image, ax=ax, label="Количество клиентов", shrink=0.85)
+    fig.suptitle(title, fontsize=12)
     return _save(fig, path)
 
 

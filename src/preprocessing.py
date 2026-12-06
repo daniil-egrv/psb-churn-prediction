@@ -28,8 +28,7 @@ from src.data import DATA_DIR, PROJECT_ROOT, TARGET_COLUMN, DataLoadError, categ
 # разбиение и обучение дают те же результаты
 RANDOM_STATE = 42
 
-# Доли выборок: 60% — обучение, 20% — проверка, 20% — тест
-TRAIN_SIZE = 0.6
+# Доли выборок: 60% — обучение (остаток), 20% — проверка, 20% — тест
 VALID_SIZE = 0.2
 TEST_SIZE = 0.2
 
@@ -107,6 +106,17 @@ NUMERIC_RANGES = {
     "Total_Ct_Chng_Q4_Q1": (0, None),
     "Avg_Utilization_Ratio": (0, 1),
 }
+
+# Счётные признаки: число лет, человек, продуктов, месяцев, обращений и операций —
+# допускаются только целые значения (45, а не 45,5)
+INTEGER_FEATURES = [
+    "Customer_Age",
+    "Dependent_count",
+    "Total_Relationship_Count",
+    "Months_Inactive_12_mon",
+    "Contacts_Count_12_mon",
+    "Total_Trans_Ct",
+]
 
 # Минимальный размер набора для обучения: чтобы стратифицированное разбиение
 # 60/20/20 было возможно, в каждом классе должно быть не меньше 10 клиентов
@@ -353,6 +363,15 @@ def validate_client_data(df: pd.DataFrame) -> pd.DataFrame:
                 f"В поле «{field_name(col)}» (строка {row}) значение «{value}» вне допустимого "
                 f"диапазона: {describe_range(low, high)}."
             )
+        if col in INTEGER_FEATURES:
+            fractional = (converted % 1 != 0).to_numpy()
+            if fractional.any():
+                row = int(np.flatnonzero(fractional)[0]) + 1
+                value = df[col].iloc[row - 1]
+                raise DataLoadError(
+                    f"В поле «{field_name(col)}» (строка {row}) должно быть целое число, "
+                    f"а указано «{value}»."
+                )
         result[col] = converted
     # Категориальные поля: значение должно входить в известный список
     for col, allowed in CATEGORY_VALUES.items():

@@ -88,11 +88,6 @@ class ChurnMLP(nn.Module):
         return torch.sigmoid(self.forward(x)).squeeze(1)
 
 
-def count_parameters(model: nn.Module) -> int:
-    """Считает число обучаемых параметров нейросети."""
-    return sum(p.numel() for p in model.parameters() if p.requires_grad)
-
-
 # ---------------------------------------------------------------------------
 # Сохранение и загрузка нейросети
 # ---------------------------------------------------------------------------

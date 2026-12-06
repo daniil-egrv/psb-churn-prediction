@@ -385,7 +385,8 @@ def on_train(model_kind: str, epochs, learning_rate, improved: bool, state: AppS
     progress(1, desc="Готово")
     log_lines.append(f"Время обучения: {train_time:.1f} с")
     x_label = "Эпоха" if model_kind == MODEL_MLP else "Итерация (число деревьев)"
-    figure = viz.plot_loss_curve(history, title=f"Изменение функции потерь ({x_label.lower()})")
+    figure = viz.plot_loss_curve(history, title=f"Изменение функции потерь ({x_label.lower()})",
+                                 x_label=x_label)
     metrics = ev.compute_metrics(prepared["y_valid"], state.model.predict_proba(prepared["X_valid"]),
                                  state.model.threshold)
     table = pd.DataFrame({"Метрика": [ev.METRIC_NAMES_RU[k] for k in metrics],
