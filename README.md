@@ -25,6 +25,17 @@ source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
+На Windows в PowerShell команда `python` может открыть Microsoft Store вместо интерпретатора, поэтому окружение создаётся через `py`. Запуск `Activate.ps1` по умолчанию запрещён политикой выполнения сценариев. Команда `Set-ExecutionPolicy` разрешает его только в текущем окне PowerShell:
+
+```powershell
+git clone https://github.com/daniil-egrv/psb-churn-prediction-final.git
+cd psb-churn-prediction-final
+py -m venv venv
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
 ## Запуск
 
 ```bash
