@@ -18,8 +18,8 @@
 Установка проверена на Python 3.13 и 3.14 (нужен Python 3.12 или новее: NumPy 2.5.5 на Python 3.11 не устанавливается).
 
 ```bash
-git clone https://github.com/daniil-egrv/psb-churn-prediction-final.git
-cd psb-churn-prediction-final
+git clone https://github.com/daniil-egrv/psb-churn-prediction.git
+cd psb-churn-prediction
 python -m venv venv
 source venv/bin/activate        # Windows: venv\Scripts\activate
 pip install -r requirements.txt
@@ -28,8 +28,8 @@ pip install -r requirements.txt
 На Windows в PowerShell команда `python` может открыть Microsoft Store вместо интерпретатора, поэтому окружение создаётся через `py`. Запуск `Activate.ps1` по умолчанию запрещён политикой выполнения сценариев. Команда `Set-ExecutionPolicy` разрешает его только в текущем окне PowerShell:
 
 ```powershell
-git clone https://github.com/daniil-egrv/psb-churn-prediction-final.git
-cd psb-churn-prediction-final
+git clone https://github.com/daniil-egrv/psb-churn-prediction.git
+cd psb-churn-prediction
 py -m venv venv
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\venv\Scripts\Activate.ps1
